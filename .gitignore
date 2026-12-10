@@ -1,0 +1,16 @@
+# Ambiente e segredos
+.env
+.venv/
+venv/
+
+# Python e testes
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Midias geradas localmente (MP4, WAV, ASS)
+storage/
+
+# SO / IDE
+.DS_Store
