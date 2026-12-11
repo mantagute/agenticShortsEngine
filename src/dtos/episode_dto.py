@@ -1,0 +1,81 @@
+"""Data Transfer Objects (DTOs) responsáveis por formatar respostas de `Episode`."""
+
+from copy import deepcopy
+from typing import Any
+
+from src.models.episode import Episode, EpisodeReview
+
+MICROS_PER_USD = 1_000_000
+
+class EpisodeDTO:
+    """Traduz models de `Episode` e `EpisodeReview` em dicionários prontos para JSON.
+
+    Nunca expõe chaves numéricas internas (`id`, `topic_id`); converte
+    `total_cost_micros` para `total_cost_usd` exclusivamente nesta fronteira.
+    """
+
+    @staticmethod
+    def only_obj_key(episode: Episode) -> dict[str, str]:
+        """Retorna apenas a chave externa UUID (usado em respostas HTTP 201)."""
+        return {"episode_key": episode.episode_key}
+
+    @staticmethod
+    def obj_to_simplified_dict(episode: Episode) -> dict[str, Any]:
+        """Converte um episódio para o formato resumido usado em listagens."""
+        return {
+            "episode_key": episode.episode_key,
+            "topic_key": episode.topic.topic_key,
+            "locale": episode.locale,
+            "status": episode.status.enumerator,
+            "headline_card": episode.headline_card,
+            "attempts": episode.attempts,
+            "max_attempts": episode.max_attempts,
+            "youtube_video_id": episode.youtube_video_id,
+            "total_cost_usd": round(episode.total_cost_micros / MICROS_PER_USD, 6),
+            "created_at": episode.created_at.isoformat(),
+            "updated_at": episode.updated_at.isoformat(),
+        }
+
+    @staticmethod
+    def obj_to_dict(episode: Episode) -> dict[str, Any]:
+        """Converte um episódio completo com roteiro, trilha de eventos e revisões."""
+        episode_dict = EpisodeDTO.obj_to_simplified_dict(episode)
+        episode_dict["bgm_mood"] = episode.bgm_mood
+        episode_dict["script_json"] = deepcopy(episode.script_json)
+        episode_dict["prompt_version"] = episode.prompt_version
+        episode_dict["llm_model_id"] = episode.llm_model_id
+        episode_dict["tts_provider"] = episode.tts_provider
+        episode_dict["visual_renderer"] = episode.visual_renderer
+        episode_dict["render_path"] = episode.render_path
+        episode_dict["last_error"] = episode.last_error
+        episode_dict["status_events"] = [
+            {
+                "from_status": event.from_status.enumerator if event.from_status else None,
+                "to_status": event.to_status.enumerator,
+                "reason": event.reason,
+                "actor": event.actor,
+                "created_at": event.created_at.isoformat(),
+            }
+            for event in episode.status_events
+        ]
+        episode_dict["reviews"] = [
+            EpisodeDTO.review_to_dict(review) for review in episode.reviews
+        ]
+        return episode_dict
+
+    @staticmethod
+    def list_obj_to_list_dict(episodes: list[Episode]) -> list[dict[str, Any]]:
+        """Converte uma lista paginada de episódios no formato resumido."""
+        return [EpisodeDTO.obj_to_simplified_dict(episode) for episode in episodes]
+
+    @staticmethod
+    def review_to_dict(review: EpisodeReview) -> dict[str, Any]:
+        """Converte uma decisão HITL (`EpisodeReview`) em dicionário plano."""
+        return {
+            "review_key": review.review_key,
+            "stage": review.stage.enumerator,
+            "decision": review.decision,
+            "reviewer": review.reviewer,
+            "notes": review.notes,
+            "created_at": review.created_at.isoformat(),
+        }

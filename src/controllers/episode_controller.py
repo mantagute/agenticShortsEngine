@@ -1,0 +1,251 @@
+"""Controller com a máquina de estados e regras de negócio de `Episode`."""
+
+from typing import Any
+
+from src.controllers.base_controller import BaseController
+from src.dtos.episode_dto import EpisodeDTO
+from src.errors import (
+    DuplicatedEpisodeLocale,
+    EpisodeNotFound,
+    InvalidEpisodeTransition,
+    InvalidRequestSchema,
+    TopicNotFound,
+)
+from src.models.episode import Episode, EpisodeReview
+from src.models.episode_status import EpisodeStatus, ReviewStage
+from src.models.topic_status import TopicStatus
+from src.repositories.episode_repository import EpisodeRepository
+from src.repositories.topic_repository import TopicRepository
+from src.schemas.episode_schema import (
+    PatchEpisodeSchema,
+    PostEpisodeReviewSchema,
+    PostEpisodeSchema,
+)
+
+VALID_LOCALES = {"pt-BR", "en-US"}
+VALID_EPISODE_STATUSES = {
+    EpisodeStatus.IDEA_FETCHED,
+    EpisodeStatus.SCRIPTED,
+    EpisodeStatus.SCRIPT_APPROVED,
+    EpisodeStatus.AUDIO_READY,
+    EpisodeStatus.VISUALS_READY,
+    EpisodeStatus.RENDERED,
+    EpisodeStatus.AWAITING_APPROVAL,
+    EpisodeStatus.PUBLISHED,
+    EpisodeStatus.REJECTED,
+    EpisodeStatus.FAILED,
+}
+FINAL_EPISODE_STATUSES = {EpisodeStatus.PUBLISHED, EpisodeStatus.REJECTED}
+
+# Tabela declarativa de transicoes permitidas por revisao HITL:
+# (estado_atual, estagio_review, decisao) -> estado_destino
+REVIEW_TRANSITIONS: dict[tuple[str, str, str], str] = {
+    (EpisodeStatus.SCRIPTED, ReviewStage.SCRIPT, EpisodeReview.APPROVED): (
+        EpisodeStatus.SCRIPT_APPROVED
+    ),
+    (EpisodeStatus.SCRIPTED, ReviewStage.SCRIPT, EpisodeReview.REJECTED): (
+        EpisodeStatus.REJECTED
+    ),
+    (EpisodeStatus.AWAITING_APPROVAL, ReviewStage.VIDEO, EpisodeReview.APPROVED): (
+        EpisodeStatus.PUBLISHED
+    ),
+    (EpisodeStatus.AWAITING_APPROVAL, ReviewStage.VIDEO, EpisodeReview.REJECTED): (
+        EpisodeStatus.REJECTED
+    ),
+}
+
+class EpisodeController(BaseController):
+    """Orquestra criação, consulta, revisões HITL e retomada de episódios.
+
+    Controla todas as transições permitidas da máquina de estados da RFC-0001
+    e bloqueia qualquer mutação sobre estados finais (`PUBLISHED`, `REJECTED`).
+    """
+
+    def __init__(self) -> None:
+        """Inicializa sessão, logger e repositórios de `Topic` e `Episode`."""
+        super().__init__(__name__)
+        self.topic_repository = TopicRepository(self.context)
+        self.episode_repository = EpisodeRepository(self.context)
+
+    def create(self, episode_payload: PostEpisodeSchema) -> dict[str, str]:
+        """Cria um episódio em `IDEA_FETCHED` para um `Topic` qualificado."""
+        topic = self.topic_repository.get_by_key(episode_payload.topic_key)
+        if topic is None:
+            raise TopicNotFound(
+                description=f"Topic '{episode_payload.topic_key}' was not found.",
+                translation=f"A pauta '{episode_payload.topic_key}' não foi encontrada.",
+            )
+
+        if topic.status.enumerator != TopicStatus.QUALIFIED:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Topic '{topic.topic_key}' is in status '{topic.status.enumerator}' "
+                    "and cannot generate episodes."
+                ),
+                translation=(
+                    f"A pauta '{topic.topic_key}' está em '{topic.status.enumerator}' "
+                    "e não pode gerar episódios."
+                ),
+            )
+
+        existing_episode = self.episode_repository.get_by_topic_and_locale(
+            topic_id=topic.id,
+            locale=episode_payload.locale,
+        )
+        if existing_episode is not None:
+            raise DuplicatedEpisodeLocale(
+                description=(
+                    f"Episode already exists for topic '{topic.topic_key}' "
+                    f"and locale '{episode_payload.locale}'."
+                ),
+                translation=(
+                    f"Já existe episódio para a pauta '{topic.topic_key}' "
+                    f"no idioma '{episode_payload.locale}'."
+                ),
+            )
+
+        episode = self.episode_repository.create(
+            topic_id=topic.id,
+            locale=episode_payload.locale,
+            actor="api",
+        )
+        episode_response = EpisodeDTO.only_obj_key(episode)
+        self.session.commit()
+        return episode_response
+
+    def get_by_key(self, episode_key: str) -> dict[str, Any]:
+        """Retorna o DTO completo de um episódio ou levanta `EpisodeNotFound`."""
+        episode = self._get_episode_or_raise(episode_key)
+        return EpisodeDTO.obj_to_dict(episode)
+
+    def list_paginated(
+        self,
+        locale: str | None,
+        status_enumerator: str | None,
+        limit: int,
+        page: int,
+    ) -> list[dict[str, Any]]:
+        """Lista episódios paginados validando filtros opcionais de idioma e status."""
+        if locale is not None and locale not in VALID_LOCALES:
+            raise InvalidRequestSchema(
+                description=f"Invalid locale filter: '{locale}'.",
+                translation=f"Filtro de idioma inválido: '{locale}'.",
+            )
+        if status_enumerator is not None and status_enumerator not in VALID_EPISODE_STATUSES:
+            raise InvalidRequestSchema(
+                description=f"Invalid episode status filter: '{status_enumerator}'.",
+                translation=f"Filtro de status de episódio inválido: '{status_enumerator}'.",
+            )
+
+        episodes = self.episode_repository.list_paginated(
+            locale=locale,
+            status_enumerator=status_enumerator,
+            limit=limit,
+            page=page,
+        )
+        return EpisodeDTO.list_obj_to_list_dict(episodes)
+
+    def register_review(
+        self,
+        episode_key: str,
+        review_payload: PostEpisodeReviewSchema,
+    ) -> dict[str, Any]:
+        """Registra decisão HITL (`SCRIPT` ou `VIDEO`) e transiciona o episódio."""
+        episode = self._get_episode_or_raise(episode_key)
+        current_status = episode.status.enumerator
+
+        if current_status in FINAL_EPISODE_STATUSES:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Episode '{episode_key}' is in final status '{current_status}' "
+                    "and cannot be modified."
+                ),
+                translation=(
+                    f"O episódio '{episode_key}' está em estado final ({current_status}) "
+                    "e não pode ser alterado."
+                ),
+            )
+
+        transition_key = (current_status, review_payload.stage, review_payload.decision)
+        target_status = REVIEW_TRANSITIONS.get(transition_key)
+        if target_status is None:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Review stage '{review_payload.stage}' with decision "
+                    f"'{review_payload.decision}' is not allowed in status '{current_status}'."
+                ),
+                translation=(
+                    f"Revisão de '{review_payload.stage}' ({review_payload.decision}) "
+                    f"não é permitida no estado '{current_status}'."
+                ),
+            )
+
+        review = self.episode_repository.create_review(
+            episode=episode,
+            stage_enumerator=review_payload.stage,
+            decision=review_payload.decision,
+            reviewer=review_payload.reviewer,
+            notes=review_payload.notes,
+        )
+        transition_reason = (
+            review_payload.notes
+            or f"HITL {review_payload.stage} review: {review_payload.decision}"
+        )
+        self.episode_repository.update_status(
+            episode=episode,
+            new_status_enumerator=target_status,
+            reason=transition_reason,
+            actor=review_payload.reviewer,
+        )
+        review_response = EpisodeDTO.review_to_dict(review)
+        self.session.commit()
+        return review_response
+
+    def requeue_failed(
+        self,
+        episode_key: str,
+        patch_payload: PatchEpisodeSchema,
+    ) -> dict[str, Any]:
+        """Re-enfileira um episódio `FAILED` para retomada idempotente."""
+        episode = self._get_episode_or_raise(episode_key)
+        current_status = episode.status.enumerator
+
+        if current_status != EpisodeStatus.FAILED:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Only FAILED episodes can be requeued; current status is '{current_status}'."
+                ),
+                translation=(
+                    f"Apenas episódios em FAILED podem ser re-enfileirados; "
+                    f"estado atual é '{current_status}'."
+                ),
+            )
+
+        resume_status = (
+            EpisodeStatus.IDEA_FETCHED
+            if episode.script_json is None
+            else EpisodeStatus.SCRIPT_APPROVED
+        )
+        episode.attempts = 0
+        episode.lease_until = None
+        episode.last_error = None
+
+        self.episode_repository.update_status(
+            episode=episode,
+            new_status_enumerator=resume_status,
+            reason=patch_payload.reason,
+            actor=patch_payload.actor,
+        )
+        episode_response = EpisodeDTO.obj_to_dict(episode)
+        self.session.commit()
+        return episode_response
+
+    def _get_episode_or_raise(self, episode_key: str) -> Episode:
+        """Busca o episódio por `episode_key` ou levanta `EpisodeNotFound` (404)."""
+        episode = self.episode_repository.get_by_key(episode_key)
+        if episode is None:
+            raise EpisodeNotFound(
+                description=f"Episode '{episode_key}' was not found.",
+                translation=f"O episódio '{episode_key}' não foi encontrado.",
+            )
+        return episode

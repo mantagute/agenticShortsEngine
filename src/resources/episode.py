@@ -1,0 +1,81 @@
+"""Resource HTTP da entidade `Episode` e revisões HITL."""
+
+from typing import Annotated
+
+from fastapi import Query, status
+from fastapi.responses import JSONResponse
+
+from src.controllers.episode_controller import EpisodeController
+from src.schemas.episode_schema import (
+    PatchEpisodeSchema,
+    PostEpisodeReviewSchema,
+    PostEpisodeSchema,
+)
+
+
+class EpisodeResource:
+    """Porta de entrada HTTP para gestão de episódios e aprovações HITL."""
+
+    def on_post(self, payload: PostEpisodeSchema) -> JSONResponse:
+        """Processa `POST /episode` e retorna HTTP 201 com `episode_key`."""
+        controller = EpisodeController()
+        episode_response = controller.create(payload)
+        return JSONResponse(
+            content=episode_response,
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    def on_get_by_key(self, episode_key: str) -> JSONResponse:
+        """Processa `GET /episode/{episode_key}` e retorna HTTP 200 completo."""
+        controller = EpisodeController()
+        episode_response = controller.get_by_key(episode_key)
+        return JSONResponse(
+            content=episode_response,
+            status_code=status.HTTP_200_OK,
+        )
+
+    def on_get_list(
+        self,
+        locale: Annotated[str | None, Query()] = None,
+        status_filter: Annotated[str | None, Query(alias="status")] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        page: Annotated[int, Query(ge=1)] = 1,
+    ) -> JSONResponse:
+        """Processa `GET /episodes` com filtros opcionais de idioma e status."""
+        controller = EpisodeController()
+        episodes_response = controller.list_paginated(
+            locale=locale,
+            status_enumerator=status_filter,
+            limit=limit,
+            page=page,
+        )
+        return JSONResponse(
+            content=episodes_response,
+            status_code=status.HTTP_200_OK,
+        )
+
+    def on_post_review(
+        self,
+        episode_key: str,
+        payload: PostEpisodeReviewSchema,
+    ) -> JSONResponse:
+        """Processa `POST /episode/{episode_key}/review` e retorna HTTP 201."""
+        controller = EpisodeController()
+        review_response = controller.register_review(episode_key, payload)
+        return JSONResponse(
+            content=review_response,
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    def on_patch(
+        self,
+        episode_key: str,
+        payload: PatchEpisodeSchema,
+    ) -> JSONResponse:
+        """Processa `PATCH /episode/{episode_key}` para retomada de `FAILED`."""
+        controller = EpisodeController()
+        episode_response = controller.requeue_failed(episode_key, payload)
+        return JSONResponse(
+            content=episode_response,
+            status_code=status.HTTP_200_OK,
+        )

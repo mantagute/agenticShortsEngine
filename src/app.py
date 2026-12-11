@@ -13,6 +13,7 @@ from src.middlewares import (
     register_request_logger_middleware,
     register_session_manager_middleware,
 )
+from src.resources.episode import EpisodeResource
 from src.resources.health import HealthResource
 from src.resources.topic import TopicResource
 
@@ -57,6 +58,33 @@ def create_app() -> FastAPI:
         "/topics",
         topic_resource.on_get_list,
         methods=["GET"],
+    )
+
+    episode_resource = EpisodeResource()
+    application.add_api_route(
+        "/episode",
+        episode_resource.on_post,
+        methods=["POST"],
+    )
+    application.add_api_route(
+        "/episode/{episode_key}",
+        episode_resource.on_get_by_key,
+        methods=["GET"],
+    )
+    application.add_api_route(
+        "/episodes",
+        episode_resource.on_get_list,
+        methods=["GET"],
+    )
+    application.add_api_route(
+        "/episode/{episode_key}/review",
+        episode_resource.on_post_review,
+        methods=["POST"],
+    )
+    application.add_api_route(
+        "/episode/{episode_key}",
+        episode_resource.on_patch,
+        methods=["PATCH"],
     )
 
     return application
