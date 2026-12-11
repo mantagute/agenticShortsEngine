@@ -1,0 +1,47 @@
+"""Ponto de partida da Control Plane API (FastAPI).
+
+Monta a aplicação conectando tradutores de erro, middlewares na ordem exata
+de casca de cebola e todas as rotas REST expostas pelo serviço.
+"""
+
+from fastapi import FastAPI
+
+from src.errors import register_exception_handlers
+from src.middlewares import (
+    register_internal_token_middleware,
+    register_request_context_middleware,
+    register_request_logger_middleware,
+    register_session_manager_middleware,
+)
+from src.resources.health import HealthResource
+
+
+def create_app() -> FastAPI:
+    """Constrói e configura a instância principal da aplicação FastAPI."""
+    application = FastAPI(
+        title="Agentic Shorts Engine API",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+
+    register_exception_handlers(application)
+
+    # Ordem LIFO da Starlette/FastAPI: o ultimo registrado e o mais externo.
+    # Execucao na entrada: context -> logger -> internal_token -> session_manager.
+    register_session_manager_middleware(application)
+    register_internal_token_middleware(application)
+    register_request_logger_middleware(application)
+    register_request_context_middleware(application)
+
+    health_resource = HealthResource()
+    application.add_api_route(
+        "/health",
+        health_resource.on_get,
+        methods=["GET"],
+    )
+
+    return application
+
+
+app = create_app()
