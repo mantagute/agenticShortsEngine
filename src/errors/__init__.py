@@ -5,6 +5,7 @@ from src.errors.base_error import (
     ServiceUnavailable,
 )
 from src.errors.handlers import ase_exception_to_response, register_exception_handlers
+from src.errors.topic_error import DuplicatedTopic, TopicExpiredOrUnsafe, TopicNotFound
 
 __all__ = [
     "ASEError",
@@ -13,4 +14,7 @@ __all__ = [
     "ServiceUnavailable",
     "ase_exception_to_response",
     "register_exception_handlers",
+    "DuplicatedTopic",
+    "TopicExpiredOrUnsafe",
+    "TopicNotFound"
 ]

@@ -14,6 +14,7 @@ from src.middlewares import (
     register_session_manager_middleware,
 )
 from src.resources.health import HealthResource
+from src.resources.topic import TopicResource
 
 
 def create_app() -> FastAPI:
@@ -38,6 +39,23 @@ def create_app() -> FastAPI:
     application.add_api_route(
         "/health",
         health_resource.on_get,
+        methods=["GET"],
+    )
+
+    topic_resource = TopicResource()
+    application.add_api_route(
+        "/topic",
+        topic_resource.on_post,
+        methods=["POST"],
+    )
+    application.add_api_route(
+        "/topic/{topic_key}",
+        topic_resource.on_get_by_key,
+        methods=["GET"],
+    )
+    application.add_api_route(
+        "/topics",
+        topic_resource.on_get_list,
         methods=["GET"],
     )
 
