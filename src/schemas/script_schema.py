@@ -1,0 +1,116 @@
+"""Schema Pydantic v2 (validador neuro-simbólico) para roteiros de Shorts.
+
+Enjaula a saída probabilística do LLM garantindo ritmo de retenção (6–10 turnos,
+120–160 palavras totais, <= 22 palavras por turno), presença do trio completo,
+emoções válidas para o Asset Pack 3D e ausência de clichês proibidos.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+SpeakerId = Literal["intelectual", "ira", "caotico"]
+EmotionId = Literal["neutro", "falando", "indignado", "desprezo", "chocado"]
+SfxId = Literal["vine_boom", "sigh", "record_scratch", "coffee_sip"]
+
+REQUIRED_SPEAKERS = {"intelectual", "ira", "caotico"}
+MIN_TOTAL_WORDS = 120
+MAX_TOTAL_WORDS = 160
+MAX_WORDS_PER_TURN = 22
+
+class ReactionCutawaySchema(BaseModel):
+    """Corte silencioso de reação (0,4s–1,2s) para quebrar monotonia visual."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    speaker: SpeakerId
+    emotion: EmotionId
+    duration_ms: int = Field(..., ge=400, le=1200)
+
+class ScriptTurnSchema(BaseModel):
+    """Um turno de fala individual com metadados de direção de áudio e câmera."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(..., ge=0)
+    speaker: SpeakerId
+    emotion: EmotionId
+    tts_style: str = Field(..., min_length=3, max_length=120)
+    text: str = Field(..., min_length=3, max_length=220)
+    interrupt_prev_ms: int = Field(default=0, ge=0, le=400)
+    camera_shot: Literal["closeup", "medium", "split"] = "closeup"
+    reaction_cutaway: ReactionCutawaySchema | None = None
+    sfx: SfxId | None = None
+
+    @property
+    def word_count(self) -> int:
+        """Conta palavras reais da fala separadas por espaço em branco."""
+        return len(self.text.split())
+
+class EpisodeScriptSchema(BaseModel):
+    """Contrato completo validado pela Sala de Roteiro antes de gravar no banco."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    headline_card: str = Field(..., min_length=8, max_length=160)
+    bgm_mood: str = Field(..., min_length=3, max_length=64)
+    turns: list[ScriptTurnSchema] = Field(..., min_length=6, max_length=10)
+    catchphrases_used: list[str] = Field(default_factory=list, max_length=6)
+    callback_ref: str | None = Field(default=None, max_length=160)
+
+    @property
+    def total_words(self) -> int:
+        """Retorna a soma total de palavras de todos os turnos do episódio."""
+        return sum(turn.word_count for turn in self.turns)
+
+    @model_validator(mode="after")
+    def validate_pacing_and_cast(self) -> "EpisodeScriptSchema":
+        """Valida ritmo de Shorts, índices sequenciais e participação do trio."""
+        for expected_index, turn in enumerate(self.turns):
+            if turn.index != expected_index:
+                raise ValueError(
+                    f"Turn at position {expected_index} has index={turn.index}; "
+                    f"expected sequential index {expected_index}."
+                )
+            if turn.word_count > MAX_WORDS_PER_TURN:
+                raise ValueError(
+                    f"Turn {turn.index} ({turn.speaker}) has {turn.word_count} words; "
+                    f"maximum allowed per turn is {MAX_WORDS_PER_TURN}."
+                )
+
+        if self.turns[0].interrupt_prev_ms != 0:
+            raise ValueError("Turn 0 must have interrupt_prev_ms=0.")
+
+        if not (MIN_TOTAL_WORDS <= self.total_words <= MAX_TOTAL_WORDS):
+            raise ValueError(
+                f"Total word count is {self.total_words}; "
+                f"must be between {MIN_TOTAL_WORDS} and {MAX_TOTAL_WORDS} words."
+            )
+
+        present_speakers = {turn.speaker for turn in self.turns}
+        missing_speakers = REQUIRED_SPEAKERS - present_speakers
+        if missing_speakers:
+            missing_list = ", ".join(sorted(missing_speakers))
+            raise ValueError(f"All 3 cast members must speak; missing: {missing_list}.")
+
+        return self
+
+    def find_forbidden_cliches(self, forbidden_cliches: list[str]) -> list[str]:
+        """Retorna clichês proibidos encontrados nas falas (case-insensitive)."""
+        full_dialogue = " ".join(turn.text.lower() for turn in self.turns)
+        return [cliche for cliche in forbidden_cliches if cliche.lower() in full_dialogue]
+
+    def find_invalid_persona_emotions(
+        self,
+        allowed_emotions_by_speaker: dict[str, list[str]],
+    ) -> list[str]:
+        """Retorna violações caso um personagem use emoção fora do seu YAML."""
+        violations: list[str] = []
+        for turn in self.turns:
+            allowed = allowed_emotions_by_speaker.get(turn.speaker, [])
+            if allowed and turn.emotion not in allowed:
+                violations.append(
+                    f"Turn {turn.index}: speaker '{turn.speaker}' cannot use "
+                    f"emotion '{turn.emotion}' (allowed: {allowed})."
+                )
+        return violations

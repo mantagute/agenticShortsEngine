@@ -2,6 +2,7 @@
 
 from src.models.episode import Episode, EpisodeReview, EpisodeStatusEvent
 from src.models.episode_status import EpisodeStatus, ReviewStage
+from src.models.memory import EpisodeMemory
 from src.models.provider import BudgetLedger, ProviderCapability, ProviderHealth
 from src.models.topic import Topic
 from src.models.topic_status import TopicStatus
@@ -16,5 +17,6 @@ __all__ = [
     "Topic",
     "BudgetLedger",
     "ProviderCapability",
-    "ProviderHealth"
+    "ProviderHealth",
+    "EpisodeMemory"
 ]
