@@ -12,6 +12,11 @@ from src.errors.episode_error import (
     TurnNotFound,
 )
 from src.errors.handlers import ase_exception_to_response, register_exception_handlers
+from src.errors.provider_error import (
+    BudgetCapExceeded,
+    ExternalProviderUnavailable,
+    ProviderCallError,
+)
 from src.errors.topic_error import DuplicatedTopic, TopicExpiredOrUnsafe, TopicNotFound
 
 __all__ = [
@@ -28,5 +33,8 @@ __all__ = [
     "EpisodeNotFound",
     "InvalidEpisodeTransition",
     "ScriptBudgetViolated",
-    "TurnNotFound"
+    "TurnNotFound",
+    "BudgetCapExceeded",
+    "ExternalProviderUnavailable",
+    "ProviderCallError"
 ]
