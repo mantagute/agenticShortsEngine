@@ -57,3 +57,57 @@ class AudioTurnEngine:
         if sample_rate <= 0:
             raise ValueError(f"Invalid sample rate in WAV file '{wav_path}'.")
         return max(1, round((frame_count / sample_rate) * 1000))
+
+    def mix_episode_master(
+        self,
+        turn_tracks: list[tuple[Path, int]],
+        output_master_path: Path,
+        timeout_seconds: int = 60,
+    ) -> int:
+        """Posiciona cada turno em `start_ms` via `adelay` e masteriza em -14 LUFS."""
+        if not turn_tracks:
+            raise ValueError("turn_tracks cannot be empty.")
+
+        output_master_path.parent.mkdir(parents=True, exist_ok=True)
+        command: list[str] = ["ffmpeg", "-y"]
+        filter_parts: list[str] = []
+        mix_labels: list[str] = []
+
+        for idx, (wav_path, start_ms) in enumerate(turn_tracks):
+            command.extend(["-i", str(wav_path)])
+            label = f"a{idx}"
+            filter_parts.append(f"[{idx}:a]adelay={start_ms}|{start_ms}[{label}]")
+            mix_labels.append(f"[{label}]")
+
+        joined_labels = "".join(mix_labels)
+        filter_parts.append(
+            f"{joined_labels}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
+            "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
+        )
+        command.extend(
+            [
+                "-filter_complex",
+                ";".join(filter_parts),
+                "-map",
+                "[master]",
+                "-ar",
+                "48000",
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                str(output_master_path),
+            ]
+        )
+
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(f"FFmpeg master mix failed: {completed.stderr[-300:]}")
+
+        return self.measure_wav_duration_ms(output_master_path)
