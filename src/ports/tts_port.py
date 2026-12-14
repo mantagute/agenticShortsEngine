@@ -16,7 +16,7 @@ class SynthesizedTurnAudio:
     cost_micros: int
 
 class TTSProvider(Protocol):
-    """Interface plugável de TTS (Edge-TTS gratuito, Kokoro ou Piper local).
+    """Interface plugável de TTS expressivo (Gemini 3.8 TTS ou Qwen3-TTS local).
 
     Regra da RFC-0001: a escolha/fallback de `TTSProvider` vale sempre para o
     episódio inteiro, nunca trocando de provedor no meio dos turnos.
@@ -29,9 +29,8 @@ class TTSProvider(Protocol):
         text: str,
         locale: str,
         speaker: str,
-        tts_rate: str,
-        tts_pitch: str,
+        tts_style: str,
         output_path: Path,
     ) -> SynthesizedTurnAudio:
-        """Sintetiza `text` com perfil prosódico (`rate`/`pitch`) em `output_path`."""
+        """Sintetiza `text` atuando conforme `tts_style` e salva em `output_path`."""
         ...

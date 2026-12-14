@@ -1,14 +1,16 @@
-"""Testes unitários do `AudioTurnEngine` e mapeamento do `EdgeTTSConnector`."""
+"""Testes unitários do `AudioTurnEngine` e do `GeminiTTSConnector`."""
 
+import base64
 import math
 import shutil
 import struct
 import wave
 from pathlib import Path
 
+import httpx2
 import pytest
 
-from src.connectors.tts_connector import EdgeTTSConnector
+from src.connectors.tts_connector import GeminiTTSConnector
 from src.engines.audio_engine import AudioTurnEngine
 from src.errors import ProviderCallError
 
@@ -49,11 +51,50 @@ def test_ffmpeg_trim_and_normalize_produces_48khz_mono_wav(tmp_path: Path) -> No
     assert 450 <= duration_ms <= 520
 
 
-def test_edge_tts_connector_resolves_configured_voices_and_rejects_unknown() -> None:
-    """Valida resolução de vozes PT-BR/EN-US e erro tipado para speaker inválido."""
-    connector = EdgeTTSConnector()
-    assert connector.resolve_voice_id("pt-BR", "intelectual") == "pt-BR-AntonioNeural"
-    assert connector.resolve_voice_id("en-US", "ira") == "en-US-GuyNeural"
+def test_gemini_tts_resolves_cast_voices_and_rejects_unknown_speaker() -> None:
+    """Valida mapeamento de vozes expressivas do trio e erro para speaker inválido."""
+    connector = GeminiTTSConnector(api_key="test-key")
+    assert connector.resolve_voice_id("intelectual") == "Charon"
+    assert connector.resolve_voice_id("ira") == "Fenrir"
+    assert connector.resolve_voice_id("caotico") == "Puck"
 
     with pytest.raises(ProviderCallError):
-        connector.resolve_voice_id("pt-BR", "desconhecido")
+        connector.resolve_voice_id("desconhecido")
+
+
+def test_gemini_tts_writes_valid_24khz_wav_from_pcm_response(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante conversão correta do PCM base64 retornado pela API para WAV 24kHz."""
+    pcm_half_second = b"\x00\x00" * 12000  # 12000 frames @ 24kHz = 500ms
+    encoded_pcm = base64.b64encode(pcm_half_second).decode("ascii")
+
+    class _FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"inlineData": {"data": encoded_pcm}}]}}
+                ]
+            }
+
+    monkeypatch.setattr(httpx2, "post", lambda *args, **kwargs: _FakeResponse())
+
+    output_wav = tmp_path / "gemini_turn.wav"
+    result = GeminiTTSConnector(api_key="test-key").synthesize_to_file(
+        text="Valuation o caramba!",
+        locale="pt-BR",
+        speaker="ira",
+        tts_style="indignado e rapido",
+        output_path=output_wav,
+    )
+
+    assert result.voice_id == "Fenrir"
+    assert result.cost_micros == 0
+    assert output_wav.exists()
+    assert AudioTurnEngine.measure_wav_duration_ms(output_wav) == 500
