@@ -199,6 +199,9 @@ class WritersRoomController(BaseController):
             "4. All 3 speakers (intelectual, ira, caotico) MUST speak using ONLY their "
             "allowed_emotions from CONTEXT.\n"
             "5. reaction_cutaway MUST be null or {\"speaker\", \"emotion\", \"duration_ms\"}.\n"
+            "6. Include at least 2 turns (index >= 1) with interrupt_prev_ms between 120 "
+            "and 240, and 1 or 2 non-null reaction_cutaway moments.\n"
+            "7. Keep turns 0 and 1 free of heavy profanity (YouTube Ad-Friendly opening).\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 
@@ -259,5 +262,12 @@ class WritersRoomController(BaseController):
         emotion_errors = script.find_invalid_persona_emotions(allowed_emotions)
         if emotion_errors:
             return "; ".join(emotion_errors)
+
+        opening_profanity = script.find_opening_profanity()
+        if opening_profanity:
+            return (
+                f"Heavy profanity in opening turns (0-1) hurts monetization: "
+                f"{opening_profanity}. Rewrite turns 0-1 with sharp irony instead."
+            )
 
         return script

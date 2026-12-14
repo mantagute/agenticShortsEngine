@@ -17,6 +17,18 @@ REQUIRED_SPEAKERS = {"intelectual", "ira", "caotico"}
 MIN_TOTAL_WORDS = 120
 MAX_TOTAL_WORDS = 160
 MAX_WORDS_PER_TURN = 22
+MIN_ACTIVE_INTERRUPTIONS = 2
+OPENING_PROFANITY_BLACKLIST = (
+    "caralho",
+    "porra",
+    "puta",
+    "foda-se",
+    "buceta",
+    "fuck",
+    "fucking",
+    "shit",
+    "bitch",
+)
 
 class ReactionCutawaySchema(BaseModel):
     """Corte silencioso de reação (0,4s–1,2s) para quebrar monotonia visual."""
@@ -99,6 +111,15 @@ class EpisodeScriptSchema(BaseModel):
             missing_list = ", ".join(sorted(missing_speakers))
             raise ValueError(f"All 3 cast members must speak; missing: {missing_list}.")
 
+        active_interruptions = sum(
+            1 for turn in self.turns[1:] if turn.interrupt_prev_ms >= 80
+        )
+        if active_interruptions < MIN_ACTIVE_INTERRUPTIONS:
+            raise ValueError(
+                f"Only {active_interruptions} turns have interrupt_prev_ms >= 80; "
+                f"include at least {MIN_ACTIVE_INTERRUPTIONS} interruptions (120-240ms)."
+            )
+
         return self
 
     def find_forbidden_cliches(self, forbidden_cliches: list[str]) -> list[str]:
@@ -120,3 +141,8 @@ class EpisodeScriptSchema(BaseModel):
                     f"emotion '{turn.emotion}' (allowed: {allowed})."
                 )
         return violations
+
+    def find_opening_profanity(self) -> list[str]:
+        """Detecta palavrões pesados nos 2 primeiros turnos (janela Ad-Friendly)."""
+        opening_text = " ".join(turn.text.lower() for turn in self.turns[:2])
+        return [word for word in OPENING_PROFANITY_BLACKLIST if word in opening_text]

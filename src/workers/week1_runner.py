@@ -44,7 +44,8 @@ def run_week1_pipeline() -> None:
                 }
             )
 
-        print(json.dumps({"topic": curation_result["topic"], "episodes": scripts_output}, indent=2, ensure_ascii=False))
+        output_payload = {"topic": curation_result["topic"], "episodes": scripts_output}
+        print(json.dumps(output_payload, indent=2, ensure_ascii=False))
     finally:
         request_context_var.reset(reset_token)
         database_session.close()

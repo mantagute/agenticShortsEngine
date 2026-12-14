@@ -16,9 +16,10 @@ from src.utils.config_loader import CircuitBreakerConfig, FinOpsConfig
 class FakeCuratorLLM:
     """Simula a escolha estruturada do Agente Curador."""
 
-    def __init__(self) -> None:
+    def __init__(self, chosen_title: str) -> None:
         self.provider_name = f"fake_curator_{uuid4().hex[:8]}"
         self.model_id = "fake-curator-v1"
+        self.chosen_title = chosen_title
 
     def generate_json(
         self,
@@ -28,7 +29,7 @@ class FakeCuratorLLM:
     ) -> LLMResponse:
         choice = {
             "candidate_index": 0,
-            "title": "Startup exige 70 horas semanais e cafe pago pelos devs",
+            "title": self.chosen_title,
             "summary": "Vaga viralizou apos exigir presenca aos sabados sem hora extra.",
             "verified_facts": ["Descricao da vaga publicada no site oficial da startup."],
             "brand_safety_score": 0.94,
@@ -48,10 +49,11 @@ class FakeCuratorLLM:
 def test_curator_creates_qualified_topic_and_spawns_both_locale_episodes() -> None:
     """Valida criação atômica de 1 `Topic` qualificado + 2 episódios (`pt-BR` e `en-US`)."""
     unique_url = f"https://exemplo.com/noticia-{uuid4().hex}"
+    unique_title = f"Empresa {uuid4().hex} anuncia regra {uuid4().hex} para {uuid4().hex}"
     candidates = [
         RawFeedItem(
             source_name="tech_rss",
-            title="Startup exige 70 horas semanais e cafe pago pelos devs",
+            title=unique_title,
             summary="Vaga viralizou apos exigir presenca aos sabados sem hora extra.",
             url=unique_url,
             published_at=datetime.now(UTC),
@@ -63,7 +65,7 @@ def test_curator_creates_qualified_topic_and_spawns_both_locale_episodes() -> No
     reset_token = request_context_var.set(context)
     try:
         chain = LLMProviderChain(
-            providers=[FakeCuratorLLM()],
+            providers=[FakeCuratorLLM(unique_title)],
             provider_repository=ProviderRepository(context),
             finops_config=FinOpsConfig(daily_budget_cap_micros=0, monthly_budget_cap_micros=0),
             circuit_breaker_config=CircuitBreakerConfig(
