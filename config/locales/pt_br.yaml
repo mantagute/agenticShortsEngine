@@ -1,0 +1,9 @@
+locale: pt-BR
+language_name: "Português do Brasil"
+timezone: "America/Sao_Paulo"
+publish_hours_local: [12, 19]
+cultural_context: "Cotidiano brasileiro urbano: boletos, CLT vs PJ, Faria Lima, transporte publico, cafe caro, memes atuais."
+forbidden_cliches:
+  - "No final das contas"
+  - "A verdade e uma so"
+  - "Fica a reflexao"

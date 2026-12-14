@@ -1,0 +1,26 @@
+cadence:
+  phase: ramp_up            # ramp_up (1+1/dia) | scale (2+2/dia)
+  episodes_per_locale_day: 1
+  publish_jitter_minutes: 25
+
+hitl:
+  mode: script_and_video    # script_and_video | video_only | auto
+
+finops:
+  daily_budget_cap_micros: 0
+  monthly_budget_cap_micros: 0   
+
+circuit_breaker:
+  max_consecutive_failures: 3
+  cooldown_minutes: 15
+
+llm_chain:
+  - provider: gemini
+    model_id: gemini-2.5-flash
+    free_tier: true
+  - provider: groq
+    model_id: llama-3.3-70b-versatile
+    free_tier: true
+  - provider: openrouter
+    model_id: meta-llama/llama-3.3-70b-instruct:free
+    free_tier: true
