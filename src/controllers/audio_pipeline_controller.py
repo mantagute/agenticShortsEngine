@@ -7,6 +7,7 @@ Aplica Injeção de Dependências sobre `TTSProvider` e `ASRProvider`, garantind
 4. Ordem obrigatória: TTS -> trim/WAV -> Whisper isolado -> offsets -> `.ass` -> -14 LUFS.
 """
 
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,7 @@ class AudioPipelineController(BaseController):
         audio_engine: AudioTurnEngine | None = None,
         storage_root: Path = Path("storage"),
         circuit_breaker_config: CircuitBreakerConfig | None = None,
+        inter_turn_delay_seconds: float = 0.0,
     ) -> None:
         super().__init__(__name__)
         self.tts_providers = tts_providers
@@ -54,6 +56,7 @@ class AudioPipelineController(BaseController):
         self.audio_engine = audio_engine or AudioTurnEngine()
         self.storage_root = storage_root
         self.cb_config = circuit_breaker_config or load_engine_settings().circuit_breaker
+        self.inter_turn_delay_seconds = max(0.0, inter_turn_delay_seconds)
         self.episode_repository = EpisodeRepository(self.context)
         self.turn_asset_repository = TurnAssetRepository(self.context)
         self.provider_repository = ProviderRepository(self.context)
@@ -176,6 +179,7 @@ class AudioPipelineController(BaseController):
                     cooldown_minutes=self.cb_config.cooldown_minutes,
                     force_cooldown=tts_error.is_rate_limit,
                 )
+                self.session.commit()
                 errors.append(str(tts_error))
                 continue
 
@@ -197,9 +201,11 @@ class AudioPipelineController(BaseController):
         tts_provider: TTSProvider,
         turns_dir: Path,
     ) -> list[dict[str, Any]]:
-        """Processa cada turno (cache hit ou TTS -> FFmpeg WAV -> ASR pré-mix)."""
+        """Processa cada turno com cache SHA-256, checkpoint no banco e pacing."""
         records: list[dict[str, Any]] = []
-        for turn in script.turns:
+        total_turns = len(script.turns)
+
+        for position, turn in enumerate(script.turns):
             asset = self.turn_asset_repository.sync_turn_metadata(
                 episode_id=episode.id,
                 turn_index=turn.index,
@@ -267,6 +273,9 @@ class AudioPipelineController(BaseController):
                 duration_ms=duration_ms,
                 alignment_json=alignment_dict,
             )
+            # Checkpoint durável: se um turno futuro tomar 429, os anteriores já estão em cache.
+            self.session.commit()
+
             records.append(
                 {
                     "turn_index": turn.index,
@@ -276,94 +285,9 @@ class AudioPipelineController(BaseController):
                     "words": alignment.words,
                 }
             )
-        return records
+            if self.inter_turn_delay_seconds > 0 and position < total_turns - 1:
+                time.sleep(self.inter_turn_delay_seconds)
 
-    def _run_turns_with_single_tts(
-        self,
-        episode: Episode,
-        script: EpisodeScriptSchema,
-        tts_provider: TTSProvider,
-        turns_dir: Path,
-    ) -> list[dict[str, Any]]:
-        """Processa cada turno (cache hit ou TTS -> FFmpeg WAV -> ASR pré-mix)."""
-        records: list[dict[str, Any]] = []
-        for turn in script.turns:
-            asset = self.turn_asset_repository.sync_turn_metadata(
-                episode_id=episode.id,
-                turn_index=turn.index,
-                speaker=turn.speaker,
-                emotion=turn.emotion,
-                text=turn.text,
-                voice_signature=tts_provider.provider_name,
-            )
-            cached_audio = Path(asset.audio_path) if asset.audio_path else None
-            if (
-                cached_audio is not None
-                and cached_audio.exists()
-                and asset.duration_ms is not None
-                and asset.alignment_json is not None
-            ):
-                words = [AlignedWord(**w) for w in asset.alignment_json["words"]]
-                records.append(
-                    {
-                        "turn_index": turn.index,
-                        "speaker": turn.speaker,
-                        "audio_path": cached_audio,
-                        "duration_ms": asset.duration_ms,
-                        "words": words,
-                    }
-                )
-                continue
-
-            short_hash = asset.content_hash[:10]
-            raw_path = turns_dir / f"{turn.index:02d}_{turn.speaker}_{short_hash}_raw.wav"
-            clean_wav = turns_dir / f"{turn.index:02d}_{turn.speaker}_{short_hash}.wav"
-
-            tts_result = tts_provider.synthesize_to_file(
-                text=turn.text,
-                locale=episode.locale,
-                speaker=turn.speaker,
-                tts_style=turn.tts_style,
-                output_path=raw_path,
-            )
-            self.provider_repository.record_budget_usage(
-                provider_name=tts_result.provider_name,
-                capability_enumerator=ProviderCapability.TTS,
-                units_consumed=tts_result.characters_consumed,
-                unit_type="characters",
-                cost_micros=tts_result.cost_micros,
-                episode_id=episode.id,
-            )
-            duration_ms = self.audio_engine.trim_and_normalize_turn(raw_path, clean_wav)
-            alignment = self._align_turn_with_fallback(
-                wav_path=clean_wav,
-                expected_text=turn.text,
-                locale=episode.locale,
-                duration_ms=duration_ms,
-                episode_id=episode.id,
-            )
-            alignment_dict = {
-                "provider": alignment.provider_name,
-                "words": [
-                    {"word": w.word, "start_ms": w.start_ms, "end_ms": w.end_ms}
-                    for w in alignment.words
-                ],
-            }
-            self.turn_asset_repository.save_audio_and_alignment(
-                asset=asset,
-                audio_path=str(clean_wav),
-                duration_ms=duration_ms,
-                alignment_json=alignment_dict,
-            )
-            records.append(
-                {
-                    "turn_index": turn.index,
-                    "speaker": turn.speaker,
-                    "audio_path": clean_wav,
-                    "duration_ms": duration_ms,
-                    "words": alignment.words,
-                }
-            )
         return records
 
     def _align_turn_with_fallback(
@@ -403,6 +327,7 @@ class AudioPipelineController(BaseController):
                     cooldown_minutes=self.cb_config.cooldown_minutes,
                     force_cooldown=asr_error.is_rate_limit,
                 )
+                self.session.commit()
                 errors.append(str(asr_error))
                 continue
 

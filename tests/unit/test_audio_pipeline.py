@@ -19,7 +19,7 @@ from src.engines.alignment_engine import (
     compute_timeline_offsets,
     generate_ass_subtitles,
 )
-from src.errors import ProviderCallError
+from src.errors import ExternalProviderUnavailable, ProviderCallError
 from src.models.episode_status import EpisodeStatus
 from src.models.topic_status import TopicStatus
 from src.ports.asr_port import AlignedWord
@@ -85,6 +85,105 @@ class _HealthyFakeTTS:
         return SynthesizedTurnAudio(output_path, self.provider_name, "V2", len(text), 0)
 
 
+class _FailOnceAtTurnTwoTTS:
+    """Falha no turno 2 na primeira tentativa (503) e completa na retomada."""
+
+    def __init__(self, provider_name: str) -> None:
+        self.provider_name = provider_name
+        self.calls = 0
+        self.should_fail_once = True
+
+    def synthesize_to_file(
+        self,
+        text: str,
+        locale: str,
+        speaker: str,
+        tts_style: str,
+        output_path: Path,
+    ) -> SynthesizedTurnAudio:
+        self.calls += 1
+        if self.should_fail_once and self.calls == 3:
+            self.should_fail_once = False
+            raise ProviderCallError(self.provider_name, "transient error", 503)
+        _write_tone_wav(output_path)
+        return SynthesizedTurnAudio(output_path, self.provider_name, "V1", len(text), 0)
+
+
+def _build_sample_script_json() -> dict[str, object]:
+    """Constroi roteiro sintetico valido no `EpisodeScriptSchema` para testes."""
+    sample_turns = [
+        (
+            "intelectual",
+            "desprezo",
+            0,
+            "E fascinante ver a massa em panico com automacao corporativa quando "
+            "ela apenas otimiza entregas medianas no mercado atual.",
+        ),
+        (
+            "ira",
+            "indignado",
+            180,
+            "Fala isso porque voce nunca teve que pagar aluguel atrasado depois de "
+            "levar corte surpresa numa reuniao de cinco minutos.",
+        ),
+        (
+            "caotico",
+            "falando",
+            120,
+            "Gente se o robo pagar meu boleto e responder email chato por mim eu "
+            "ate compro pilha alcalina de marca.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            150,
+            "Tipica mentalidade de escassez quem domina prompt e jargao financeiro "
+            "sempre escala margem acima da media do setor inteiro.",
+        ),
+        (
+            "ira",
+            "indignado",
+            200,
+            "Voce vive numa bolha corporativa desconectada da realidade e quer dar "
+            "aula de economia domestica para trabalhador cansado.",
+        ),
+        (
+            "caotico",
+            "chocado",
+            140,
+            "Espera ai se essa tecnologia fizer minha planilha sozinha eu aceito "
+            "dividir porcao de batata murcha nessa mesa.",
+        ),
+        (
+            "intelectual",
+            "chocado",
+            160,
+            "Nao e simples planilha e arquitetura exponencial de alta performance "
+            "e eu esqueci minha carteira no carro espera.",
+        ),
+    ]
+    return {
+        "headline_card": "Automacao corporativa no debate",
+        "bgm_mood": "tense_comedic",
+        "turns": [
+            {
+                "index": idx,
+                "speaker": spk,
+                "emotion": emo,
+                "tts_style": "satirico",
+                "text": txt,
+                "interrupt_prev_ms": intr,
+                "camera_shot": "closeup",
+                "reaction_cutaway": None,
+                "sfx": None,
+            }
+            for idx, (spk, emo, intr, txt) in enumerate(sample_turns)
+        ],
+        "catchphrases_used": [],
+        "callback_ref": None,
+    }
+
+
 def test_compute_timeline_offsets_applies_overlap_and_clamps_excess() -> None:
     """Garante cálculo exato de `start_ms` e clamp contra sobreposição abusiva."""
     timeline = compute_timeline_offsets(
@@ -129,15 +228,6 @@ def test_generate_ass_subtitles_shifts_timestamps_and_colors_speakers(tmp_path: 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg binary not installed")
 def test_audio_pipeline_switches_tts_for_whole_episode_on_mid_failure(tmp_path: Path) -> None:
     """Se TTS primário falha no turno 1, o episódio inteiro é refeito no fallback."""
-    sample_turns = [
-        ("intelectual", "desprezo", 0, "E fascinante ver a massa em panico com automacao corporativa quando ela apenas otimiza entregas medianas no mercado atual."),
-        ("ira", "indignado", 180, "Fala isso porque voce nunca teve que pagar aluguel atrasado depois de levar corte surpresa numa reuniao de cinco minutos."),
-        ("caotico", "falando", 120, "Gente se o robo pagar meu boleto e responder email chato por mim eu ate compro pilha alcalina de marca."),
-        ("intelectual", "desprezo", 150, "Tipica mentalidade de escassez quem domina prompt e jargao financeiro sempre escala margem acima da media do setor inteiro."),
-        ("ira", "indignado", 200, "Voce vive numa bolha corporativa desconectada da realidade e quer dar aula de economia domestica para trabalhador cansado."),
-        ("caotico", "chocado", 140, "Espera ai se essa tecnologia fizer minha planilha sozinha eu aceito dividir porcao de batata murcha nessa mesa."),
-        ("intelectual", "chocado", 160, "Nao e simples planilha e arquitetura exponencial de alta performance e eu esqueci minha carteira no carro espera."),
-    ]
     suffix = uuid4().hex[:8]
     primary_tts = _FailingMidEpisodeTTS(f"primary_tts_{suffix}")
     fallback_tts = _HealthyFakeTTS(f"fallback_tts_{suffix}")
@@ -163,26 +253,7 @@ def test_audio_pipeline_switches_tts_for_whole_episode_on_mid_failure(tmp_path: 
         )
         ep_repo = EpisodeRepository(context)
         episode = ep_repo.create(topic.id, "pt-BR", "pytest")
-        episode.script_json = {
-            "headline_card": "Automacao corporativa no debate",
-            "bgm_mood": "tense_comedic",
-            "turns": [
-                {
-                    "index": idx,
-                    "speaker": spk,
-                    "emotion": emo,
-                    "tts_style": "satirico",
-                    "text": txt,
-                    "interrupt_prev_ms": intr,
-                    "camera_shot": "closeup",
-                    "reaction_cutaway": None,
-                    "sfx": None,
-                }
-                for idx, (spk, emo, intr, txt) in enumerate(sample_turns)
-            ],
-            "catchphrases_used": [],
-            "callback_ref": None,
-        }
+        episode.script_json = _build_sample_script_json()
         ep_repo.update_status(episode, EpisodeStatus.SCRIPT_APPROVED, "Approved", "pytest")
         database_session.commit()
 
@@ -199,6 +270,57 @@ def test_audio_pipeline_switches_tts_for_whole_episode_on_mid_failure(tmp_path: 
         assert result["episode"]["tts_provider"] == fallback_tts.provider_name
         assert Path(result["master_wav_path"]).exists()
         assert Path(result["subtitles_ass_path"]).exists()
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg binary not installed")
+def test_audio_pipeline_checkpoints_turns_and_resumes_from_cache(tmp_path: Path) -> None:
+    """Turnos já sintetizados antes de uma falha são reaproveitados no retry."""
+    suffix = uuid4().hex[:8]
+    flaky_tts = _FailOnceAtTurnTwoTTS(f"flaky_tts_{suffix}")
+
+    database_session = SessionLocal()
+    context = Context(request_id="test-checkpoint", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        topic = TopicRepository(context).create(
+            topic_data={
+                "title": f"Pauta checkpoint {suffix}",
+                "summary": "Teste de checkpoint por turno e retomada via cache.",
+                "source_urls": [f"https://exemplo.com/checkpoint-{suffix}"],
+                "verified_facts": ["Fato verificado para checkpoint."],
+                "published_at": datetime.now(UTC),
+                "max_age_hours": 36,
+                "brand_safety_score": 0.95,
+                "friction_score": 0.90,
+                "global_appeal": True,
+                "dedup_fingerprint": sha256(suffix.encode()).hexdigest(),
+            },
+            status_enumerator=TopicStatus.QUALIFIED,
+        )
+        ep_repo = EpisodeRepository(context)
+        episode = ep_repo.create(topic.id, "pt-BR", "pytest")
+        episode.script_json = _build_sample_script_json()
+        ep_repo.update_status(episode, EpisodeStatus.SCRIPT_APPROVED, "Approved", "pytest")
+        database_session.commit()
+
+        controller = AudioPipelineController(
+            tts_providers=[flaky_tts],
+            asr_providers=[ProportionalASREngine()],
+            storage_root=tmp_path,
+        )
+
+        # 1a tentativa: turnos 0 e 1 passam e fazem checkpoint; turno 2 falha (chamada #3).
+        with pytest.raises(ExternalProviderUnavailable):
+            controller.synthesize_episode(episode.episode_key)
+        assert flaky_tts.calls == 3
+
+        # 2a tentativa: turnos 0 e 1 dão CACHE HIT; só turnos 2..6 (5 chamadas) vão ao TTS.
+        result = controller.synthesize_episode(episode.episode_key)
+        assert flaky_tts.calls == 3 + 5
+        assert result["episode"]["status"] == "AUDIO_READY"
     finally:
         request_context_var.reset(reset_token)
         database_session.close()

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from src.database import Context
 from src.models.turn_asset import EpisodeTurnAsset
 
+
 def compute_turn_content_hash(
     speaker: str,
     emotion: str,

@@ -6,6 +6,9 @@ gratuita `gemini-3.8-flash-tts -> gemini-3.8-flash-lite-tts -> gemini-2.5-flash-
 """
 
 import base64
+import json
+import re
+import time
 import wave
 from pathlib import Path
 
@@ -28,6 +31,42 @@ LOCALE_ACTING_HINTS: dict[str, str] = {
     "en-US": "natural conversational American English",
 }
 
+MAX_RPM_RETRY_WAIT_SECONDS = 65.0
+RETRY_DELAY_PATTERN = re.compile(r"(\d+(?:\.\d+)?)s")
+
+
+def _extract_rpm_retry_delay_seconds(error_body: str) -> float | None:
+    """Retorna segundos a aguardar em 429 RPM, ou `None` se for cota diária (RPD)."""
+    lowered_body = error_body.lower()
+    if "perday" in lowered_body or "per_day" in lowered_body:
+        return None
+
+    try:
+        parsed = json.loads(error_body)
+        details = parsed.get("error", {}).get("details", [])
+    except (ValueError, AttributeError):
+        details = []
+
+    for detail in details:
+        if not isinstance(detail, dict):
+            continue
+        for violation in detail.get("violations", []):
+            quota_id = str(violation.get("quotaId", "")).lower()
+            if "perday" in quota_id or "per_day" in quota_id:
+                return None
+
+    for detail in details:
+        if isinstance(detail, dict) and "retryDelay" in detail:
+            match = RETRY_DELAY_PATTERN.search(str(detail["retryDelay"]))
+            if match:
+                delay_seconds = float(match.group(1))
+                if delay_seconds <= MAX_RPM_RETRY_WAIT_SECONDS:
+                    return delay_seconds + 1.5
+
+    if "perminute" in lowered_body or "per_minute" in lowered_body:
+        return 21.0
+    return None
+
 
 class GeminiTTSConnector:
     """Connector primário gratuito usando Gemini Native TTS com atuação por estilo."""
@@ -40,12 +79,14 @@ class GeminiTTSConnector:
         model_id: str = "gemini-3.8-flash-tts",
         voice_map: dict[str, str] | None = None,
         timeout: httpx2.Timeout = TTS_HTTP_TIMEOUT,
+        max_rpm_retries: int = 2,
     ) -> None:
         self.provider_name = f"gemini_tts:{model_id}"
         self.api_key = api_key
         self.model_id = model_id
         self.voice_map = voice_map or GEMINI_VOICE_MAP
         self.timeout = timeout
+        self.max_rpm_retries = max(0, max_rpm_retries)
 
     def resolve_voice_id(self, speaker: str) -> str:
         """Retorna a voz pré-construída do Gemini mapeada para `speaker`."""
@@ -86,27 +127,38 @@ class GeminiTTSConnector:
             },
         }
 
-        try:
-            response = httpx2.post(
-                endpoint_url,
-                params={"key": self.api_key},
-                json=request_body,
-                timeout=self.timeout,
-            )
-            response.raise_for_status()
-        except httpx2.HTTPStatusError as http_error:
-            code = http_error.response.status_code
-            raise ProviderCallError(
-                provider_name=self.provider_name,
-                message=f"HTTP {code}: {http_error.response.text[:200]}",
-                status_code=code,
-                is_rate_limit=(code == 429),
-            ) from http_error
-        except httpx2.HTTPError as transport_error:
-            raise ProviderCallError(
-                provider_name=self.provider_name,
-                message=str(transport_error),
-            ) from transport_error
+        response: httpx2.Response | None = None
+        for attempt in range(self.max_rpm_retries + 1):
+            try:
+                response = httpx2.post(
+                    endpoint_url,
+                    params={"key": self.api_key},
+                    json=request_body,
+                    timeout=self.timeout,
+                )
+                response.raise_for_status()
+                break
+            except httpx2.HTTPStatusError as http_error:
+                code = http_error.response.status_code
+                error_body = http_error.response.text
+                if code == 429 and attempt < self.max_rpm_retries:
+                    retry_wait = _extract_rpm_retry_delay_seconds(error_body)
+                    if retry_wait is not None:
+                        time.sleep(retry_wait)
+                        continue
+                raise ProviderCallError(
+                    provider_name=self.provider_name,
+                    message=f"HTTP {code}: {error_body[:600]}",
+                    status_code=code,
+                    is_rate_limit=(code == 429),
+                ) from http_error
+            except httpx2.HTTPError as transport_error:
+                raise ProviderCallError(
+                    provider_name=self.provider_name,
+                    message=str(transport_error),
+                ) from transport_error
+
+        assert response is not None
 
         payload = response.json()
         try:

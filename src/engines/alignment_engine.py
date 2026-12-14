@@ -12,21 +12,23 @@ SPEAKER_ASS_COLORS: dict[str, str] = {
     "caotico": "&H007BFF6B",      # Verde-neon caotico
 }
 
-ASS_HEADER = """[Script Info]
-ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
-WrapStyle: 2
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: intelectual,Arial,74,&H004FD7FF,&H00000000,&H80000000,-1,1,6,2,2,80,80,420,1
-Style: ira,Arial,74,&H004B4BFF,&H00000000,&H80000000,-1,1,6,2,2,80,80,420,1
-Style: caotico,Arial,74,&H007BFF6B,&H00000000,&H80000000,-1,1,6,2,2,80,80,420,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
+ASS_HEADER = (
+    "[Script Info]\n"
+    "ScriptType: v4.00+\n"
+    "PlayResX: 1080\n"
+    "PlayResY: 1920\n"
+    "WrapStyle: 2\n"
+    "\n"
+    "[V4+ Styles]\n"
+    "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, "
+    "Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+    "Style: intelectual,Arial,74,&H004FD7FF,&H00000000,&H80000000,-1,1,6,2,2,80,80,420,1\n"
+    "Style: ira,Arial,74,&H004B4BFF,&H00000000,&H80000000,-1,1,6,2,2,80,80,420,1\n"
+    "Style: caotico,Arial,74,&H007BFF6B,&H00000000,&H80000000,-1,1,6,2,2,80,80,420,1\n"
+    "\n"
+    "[Events]\n"
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+)
 
 @dataclass(frozen=True)
 class ScheduledTurn:
@@ -74,32 +76,6 @@ class ProportionalASREngine:
             cursor_ms = word_end_ms
 
         return TurnAlignment(words=aligned, provider_name=self.provider_name, cost_micros=0)
-
-def compute_timeline_offsets(
-    durations_ms: list[int],
-    interrupts_prev_ms: list[int],
-) -> list[tuple[int, int]]:
-    """Calcula pares `(start_ms, end_ms)` determinísticos aplicando sobreposições.
-
-    Aplica clamp (`overlap <= prev_duration // 2`) para impedir que uma
-    interrupção longa demais faça o turno atual começar antes da metade do anterior.
-    """
-    if len(durations_ms) != len(interrupts_prev_ms):
-        raise ValueError("durations_ms and interrupts_prev_ms must have equal lengths.")
-
-    timeline: list[tuple[int, int]] = []
-    for idx, (duration_ms, interrupt_ms) in enumerate(
-        zip(durations_ms, interrupts_prev_ms, strict=True)
-    ):
-        if idx == 0:
-            start_ms = 0
-        else:
-            prev_start, prev_end = timeline[idx - 1]
-            prev_duration = prev_end - prev_start
-            safe_overlap = min(max(0, interrupt_ms), prev_duration // 2)
-            start_ms = max(0, prev_end - safe_overlap)
-        timeline.append((start_ms, start_ms + duration_ms))
-    return timeline
 
 def compute_timeline_offsets(
     durations_ms: list[int],
