@@ -28,6 +28,10 @@ class Settings(BaseSettings):
         alias="MONTHLY_BUDGET_CAP_MICROS",
     )
 
+    gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
+    groq_api_key: str | None = Field(default=None, alias="GROQ_API_KEY")
+    openrouter_api_key: str | None = Field(default=None, alias="OPENROUTER_API_KEY")
+
 
 @lru_cache
 def get_settings() -> Settings:
