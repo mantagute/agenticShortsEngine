@@ -16,7 +16,7 @@ circuit_breaker:
 
 llm_chain:
   - provider: gemini
-    model_id: gemini-2.5-flash
+    model_id:  gemini-3.5-flash-lite
     free_tier: true
   - provider: groq
     model_id: llama-3.3-70b-versatile

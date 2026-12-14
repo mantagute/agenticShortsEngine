@@ -82,9 +82,15 @@ class EpisodeScriptSchema(BaseModel):
             raise ValueError("Turn 0 must have interrupt_prev_ms=0.")
 
         if not (MIN_TOTAL_WORDS <= self.total_words <= MAX_TOTAL_WORDS):
+            if self.total_words < MIN_TOTAL_WORDS:
+                missing = 140 - self.total_words
+                hint = f"ADD ~{missing} words (use 8 or 9 turns with 16-19 words per turn)"
+            else:
+                excess = self.total_words - 140
+                hint = f"REMOVE ~{excess} words (keep turns concise around 16-18 words)"
             raise ValueError(
                 f"Total word count is {self.total_words}; "
-                f"must be between {MIN_TOTAL_WORDS} and {MAX_TOTAL_WORDS} words."
+                f"must be between {MIN_TOTAL_WORDS} and {MAX_TOTAL_WORDS} words. {hint}."
             )
 
         present_speakers = {turn.speaker for turn in self.turns}

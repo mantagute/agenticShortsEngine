@@ -21,14 +21,13 @@ from src.repositories.memory_repository import MemoryRepository
 from src.schemas.script_schema import EpisodeScriptSchema
 from src.utils.config_loader import (
     LocaleConfig,
-    PersonaConfig,
     compute_persona_hash,
     load_locales,
     load_personas,
 )
 
 PROMPT_VERSION = "writers_room_v1"
-MAX_VALIDATION_RETRIES = 2
+MAX_VALIDATION_RETRIES = 3
 
 class WritersRoomController(BaseController):
     """Orquestra a geração e validação neuro-simbólica do roteiro de um episódio."""
@@ -143,7 +142,8 @@ class WritersRoomController(BaseController):
         system_prompt = (
             "You are the Head Writer of a satirical debate show. Build a JSON beat sheet "
             "grounded strictly in verified_facts. Never repeat hooks from episodic_memory. "
-            "Return JSON with keys: headline_card, bgm_mood, hook_conflict, beats, sharp_cut_ending."
+            "Return JSON with keys: headline_card, bgm_mood, hook_conflict, beats, "
+            "sharp_cut_ending."
         )
         return self.llm_chain.generate_json(
             system_prompt=system_prompt,
@@ -160,9 +160,9 @@ class WritersRoomController(BaseController):
     ) -> LLMResponse:
         """Passo 2 (Prompt Chaining): escreve o diálogo bruto com atrito de personas."""
         system_prompt = (
-            "You are the Dialogue Writer. Write a fast-paced 6 to 10 turn debate in the target "
+            "You are the Dialogue Writer. Write a fast-paced 8 or 9 turn debate in the target "
             "language exposing each character's dominant_flaw. All 3 speakers (intelectual, ira, "
-            "caotico) must speak. Total words: 120-160 (max 22 per turn). Return JSON."
+            "caotico) must speak. Aim for 16-19 words per turn (~140 total words). Return JSON."
         )
         user_prompt = f"CONTEXT:\n{context_block}\n\nBEAT_SHEET:\n{beat_sheet_json}"
         return self.llm_chain.generate_json(
@@ -183,12 +183,23 @@ class WritersRoomController(BaseController):
         allowed_emotions: dict[str, list[str]] = {
             pid: persona.allowed_emotions for pid, persona in self.personas.items()
         }
+        json_schema = json.dumps(
+            EpisodeScriptSchema.model_json_schema(),
+            ensure_ascii=False,
+        )
         system_prompt = (
             "You are the Ruthless Script Critic & Formatter. Punch up the satire, cut filler, "
-            "remove forbidden_cliches, end on a sharp contradiction (no moral lesson), and output "
-            "strict JSON with keys: headline_card, bgm_mood, turns (index, speaker, emotion, "
-            "tts_style, text, interrupt_prev_ms, camera_shot, reaction_cutaway, sfx), "
-            "catchphrases_used, callback_ref. Enforce 6-10 turns, 120-160 total words, <=22/turn."
+            "remove forbidden_cliches, end on a sharp contradiction (no moral lesson), and "
+            "output strict JSON conforming 100% to JSON_SCHEMA below.\n"
+            "CRITICAL RULES:\n"
+            "1. turns[].index MUST be 0-based sequential integers starting at 0 (0, 1, 2...).\n"
+            "2. turns[0].interrupt_prev_ms MUST be 0.\n"
+            "3. Write 8 or 9 turns with 16-19 words each so total words across turns.text "
+            "lands around 140 (strictly between 120 and 160, max 22 words per turn).\n"
+            "4. All 3 speakers (intelectual, ira, caotico) MUST speak using ONLY their "
+            "allowed_emotions from CONTEXT.\n"
+            "5. reaction_cutaway MUST be null or {\"speaker\", \"emotion\", \"duration_ms\"}.\n"
+            f"JSON_SCHEMA:\n{json_schema}"
         )
 
         feedback_error: str | None = None
