@@ -6,6 +6,7 @@ from src.models.memory import EpisodeMemory
 from src.models.provider import BudgetLedger, ProviderCapability, ProviderHealth
 from src.models.topic import Topic
 from src.models.topic_status import TopicStatus
+from src.models.turn_asset import EpisodeTurnAsset
 
 __all__ = [
     "Episode",
@@ -18,5 +19,6 @@ __all__ = [
     "BudgetLedger",
     "ProviderCapability",
     "ProviderHealth",
-    "EpisodeMemory"
+    "EpisodeMemory",
+    "EpisodeTurnAsset"
 ]
