@@ -1,0 +1,252 @@
+"""Sala de Roteiro Agêntica em 3 passos (Beat Sheet -> Draft -> Crítico/Punch-Up).
+
+Combina Prompt Chaining, Memória Episódica (CoALA), ancoragem factual (Grounding)
+e Validation-Guided Retry neuro-simbólico sobre `EpisodeScriptSchema`.
+"""
+
+import json
+from typing import Any
+
+from pydantic import ValidationError
+
+from src.controllers.base_controller import BaseController
+from src.controllers.provider_chain import LLMProviderChain
+from src.dtos.episode_dto import EpisodeDTO
+from src.errors import EpisodeNotFound, InvalidEpisodeTransition, ScriptBudgetViolated
+from src.models.episode import Episode
+from src.models.episode_status import EpisodeStatus
+from src.ports import LLMResponse
+from src.repositories.episode_repository import EpisodeRepository
+from src.repositories.memory_repository import MemoryRepository
+from src.schemas.script_schema import EpisodeScriptSchema
+from src.utils.config_loader import (
+    LocaleConfig,
+    PersonaConfig,
+    compute_persona_hash,
+    load_locales,
+    load_personas,
+)
+
+PROMPT_VERSION = "writers_room_v1"
+MAX_VALIDATION_RETRIES = 2
+
+class WritersRoomController(BaseController):
+    """Orquestra a geração e validação neuro-simbólica do roteiro de um episódio."""
+
+    def __init__(self, llm_chain: LLMProviderChain) -> None:
+        """Inicializa repositórios, cadeia de LLMs e memória semântica YAML."""
+        super().__init__(__name__)
+        self.llm_chain = llm_chain
+        self.episode_repository = EpisodeRepository(self.context)
+        self.memory_repository = MemoryRepository(self.context)
+        self.personas = load_personas()
+        self.locales = load_locales()
+        self.persona_hash = compute_persona_hash(self.personas)
+
+    def generate_for_episode(self, episode_key: str) -> dict[str, Any]:
+        """Executa os 3 passos de roteiro e transiciona `IDEA_FETCHED -> SCRIPTED`."""
+        episode = self.episode_repository.get_by_key(episode_key)
+        if episode is None:
+            raise EpisodeNotFound(
+                description=f"Episode '{episode_key}' was not found.",
+                translation=f"O episódio '{episode_key}' não foi encontrado.",
+            )
+
+        if episode.status.enumerator != EpisodeStatus.IDEA_FETCHED:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Writers' Room requires status IDEA_FETCHED; "
+                    f"got '{episode.status.enumerator}'."
+                ),
+                translation=(
+                    f"A Sala de Roteiro exige estado IDEA_FETCHED; "
+                    f"estado atual é '{episode.status.enumerator}'."
+                ),
+            )
+
+        locale_config = self.locales[episode.locale]
+        context_block = self._build_shared_context(episode, locale_config)
+
+        beat_response = self._run_beat_sheet_step(episode, context_block)
+        draft_response = self._run_draft_step(episode, context_block, beat_response.content)
+        validated_script, final_response, step3_cost = self._run_critic_with_retry(
+            episode=episode,
+            context_block=context_block,
+            draft_json=draft_response.content,
+            locale_config=locale_config,
+        )
+
+        episode.headline_card = validated_script.headline_card
+        episode.bgm_mood = validated_script.bgm_mood
+        episode.script_json = validated_script.model_dump()
+        episode.prompt_version = PROMPT_VERSION
+        episode.persona_hash = self.persona_hash
+        episode.llm_model_id = final_response.model_id
+        episode.lease_until = None
+        episode.total_cost_micros += (
+            beat_response.cost_micros + draft_response.cost_micros + step3_cost
+        )
+
+        self.memory_repository.create(
+            episode_id=episode.id,
+            locale=episode.locale,
+            hook_text=validated_script.turns[0].text,
+            catchphrases_used=validated_script.catchphrases_used,
+            callback_ref=validated_script.callback_ref,
+        )
+        self.episode_repository.update_status(
+            episode=episode,
+            new_status_enumerator=EpisodeStatus.SCRIPTED,
+            reason=f"Script generated via {final_response.provider_name}/{final_response.model_id}",
+            actor="writers_room",
+        )
+        episode_response = EpisodeDTO.obj_to_dict(episode)
+        self.session.commit()
+        return episode_response
+
+    def _build_shared_context(self, episode: Episode, locale_config: LocaleConfig) -> str:
+        """Monta o pacote de Context Engineering (fatos + elenco + não repetir)."""
+        recent_memories = self.memory_repository.get_recent_by_locale(episode.locale, limit=15)
+        do_not_repeat = [
+            {"hook": mem.hook_text, "catchphrases": mem.catchphrases_used}
+            for mem in recent_memories
+        ]
+        cast_profiles = {}
+        for persona_id, persona in self.personas.items():
+            loc = persona.locales[episode.locale]  # type: ignore[index]
+            cast_profiles[persona_id] = {
+                "archetype": loc.archetype,
+                "tone_notes": loc.tone_notes,
+                "camaraderie_chassis": persona.camaraderie_chassis,
+                "intellectual_lens": persona.intellectual_lens,
+                "dominant_flaw": persona.dominant_flaw,
+                "allowed_emotions": persona.allowed_emotions,
+            }
+
+        payload = {
+            "locale": episode.locale,
+            "language_name": locale_config.language_name,
+            "cultural_context": locale_config.cultural_context,
+            "forbidden_cliches": locale_config.forbidden_cliches,
+            "topic": {
+                "title": episode.topic.title,
+                "summary": episode.topic.summary,
+                "verified_facts": episode.topic.verified_facts,
+            },
+            "cast": cast_profiles,
+            "episodic_memory_do_not_repeat": do_not_repeat,
+        }
+        return json.dumps(payload, ensure_ascii=False)
+
+    def _run_beat_sheet_step(self, episode: Episode, context_block: str) -> LLMResponse:
+        """Passo 1 (Prompt Chaining): estrutura dramática ancorada nos fatos."""
+        system_prompt = (
+            "You are the Head Writer of a satirical debate show. Build a JSON beat sheet "
+            "grounded strictly in verified_facts. Never repeat hooks from episodic_memory. "
+            "Return JSON with keys: headline_card, bgm_mood, hook_conflict, beats, sharp_cut_ending."
+        )
+        return self.llm_chain.generate_json(
+            system_prompt=system_prompt,
+            user_prompt=context_block,
+            temperature=0.8,
+            episode_id=episode.id,
+        )
+
+    def _run_draft_step(
+        self,
+        episode: Episode,
+        context_block: str,
+        beat_sheet_json: str,
+    ) -> LLMResponse:
+        """Passo 2 (Prompt Chaining): escreve o diálogo bruto com atrito de personas."""
+        system_prompt = (
+            "You are the Dialogue Writer. Write a fast-paced 6 to 10 turn debate in the target "
+            "language exposing each character's dominant_flaw. All 3 speakers (intelectual, ira, "
+            "caotico) must speak. Total words: 120-160 (max 22 per turn). Return JSON."
+        )
+        user_prompt = f"CONTEXT:\n{context_block}\n\nBEAT_SHEET:\n{beat_sheet_json}"
+        return self.llm_chain.generate_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=0.8,
+            episode_id=episode.id,
+        )
+
+    def _run_critic_with_retry(
+        self,
+        episode: Episode,
+        context_block: str,
+        draft_json: str,
+        locale_config: LocaleConfig,
+    ) -> tuple[EpisodeScriptSchema, LLMResponse, int]:
+        """Passo 3 (Evaluator-Optimizer + Validation-Guided Retry neuro-simbólico)."""
+        allowed_emotions: dict[str, list[str]] = {
+            pid: persona.allowed_emotions for pid, persona in self.personas.items()
+        }
+        system_prompt = (
+            "You are the Ruthless Script Critic & Formatter. Punch up the satire, cut filler, "
+            "remove forbidden_cliches, end on a sharp contradiction (no moral lesson), and output "
+            "strict JSON with keys: headline_card, bgm_mood, turns (index, speaker, emotion, "
+            "tts_style, text, interrupt_prev_ms, camera_shot, reaction_cutaway, sfx), "
+            "catchphrases_used, callback_ref. Enforce 6-10 turns, 120-160 total words, <=22/turn."
+        )
+
+        feedback_error: str | None = None
+        last_candidate_json = draft_json
+        accumulated_cost_micros = 0
+
+        for _attempt in range(MAX_VALIDATION_RETRIES + 1):
+            user_prompt = f"CONTEXT:\n{context_block}\n\nCANDIDATE_SCRIPT:\n{last_candidate_json}"
+            if feedback_error is not None:
+                user_prompt += (
+                    f"\n\nPREVIOUS_OUTPUT_REJECTED_BY_VALIDATOR:\n{feedback_error}\n"
+                    "Fix the exact violation above while keeping the comedy sharp."
+                )
+
+            response = self.llm_chain.generate_json(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=0.4,
+                episode_id=episode.id,
+            )
+            accumulated_cost_micros += response.cost_micros
+            last_candidate_json = response.content
+
+            validation_result = self._validate_candidate(
+                raw_json=response.content,
+                forbidden_cliches=locale_config.forbidden_cliches,
+                allowed_emotions=allowed_emotions,
+            )
+            if isinstance(validation_result, EpisodeScriptSchema):
+                return validation_result, response, accumulated_cost_micros
+
+            feedback_error = validation_result
+            self.logger.warning("Critic output rejected by symbolic validator: %s", feedback_error)
+
+        raise ScriptBudgetViolated(
+            description=f"Writers' Room failed validation after retries: {feedback_error}",
+            translation=f"Sala de Roteiro falhou na validação após retentativas: {feedback_error}",
+        )
+
+    @staticmethod
+    def _validate_candidate(
+        raw_json: str,
+        forbidden_cliches: list[str],
+        allowed_emotions: dict[str, list[str]],
+    ) -> EpisodeScriptSchema | str:
+        """Executa validação JSON + Pydantic + clichês + emoções por persona."""
+        try:
+            parsed = json.loads(raw_json)
+            script = EpisodeScriptSchema.model_validate(parsed)
+        except (json.JSONDecodeError, ValidationError) as err:
+            return str(err)
+
+        cliches = script.find_forbidden_cliches(forbidden_cliches)
+        if cliches:
+            return f"Forbidden clichés found: {cliches}. Remove them completely."
+
+        emotion_errors = script.find_invalid_persona_emotions(allowed_emotions)
+        if emotion_errors:
+            return "; ".join(emotion_errors)
+
+        return script
