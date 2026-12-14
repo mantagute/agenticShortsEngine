@@ -12,6 +12,7 @@ from src.constants import INTERNAL_TOKEN_HEADER
 from src.database import Context, SessionLocal
 from src.models.episode_status import EpisodeStatus
 from src.repositories.episode_repository import EpisodeRepository
+from src.repositories.turn_asset_repository import TurnAssetRepository
 
 client = TestClient(create_app())
 
@@ -191,3 +192,102 @@ def test_patch_requeue_failed_episode_resets_attempts() -> None:
     body = response.json()
     assert body["status"] == "IDEA_FETCHED"
     assert body["attempts"] == 0
+
+def _seed_scripted_episode_with_cached_turns(episode_key: str) -> None:
+    """Popula um roteiro válido de 7 turnos e simula WAVs já cacheados nos turnos 0 e 1."""
+    sample_turns = [
+        ("intelectual", "desprezo", 0, "E fascinante ver a massa em panico com automacao corporativa quando ela apenas otimiza entregas medianas no mercado atual."),
+        ("ira", "indignado", 180, "Fala isso porque voce nunca teve que pagar aluguel atrasado depois de levar corte surpresa numa reuniao de cinco minutos."),
+        ("caotico", "falando", 120, "Gente se o robo pagar meu boleto e responder email chato por mim eu ate compro pilha alcalina de marca."),
+        ("intelectual", "desprezo", 150, "Tipica mentalidade de escassez quem domina prompt e jargao financeiro sempre escala margem acima da media do setor inteiro."),
+        ("ira", "indignado", 200, "Voce vive numa bolha corporativa desconectada da realidade e quer dar aula de economia domestica para trabalhador cansado."),
+        ("caotico", "chocado", 140, "Espera ai se essa tecnologia fizer minha planilha sozinha eu aceito dividir porcao de batata murcha nessa mesa."),
+        ("intelectual", "chocado", 160, "Nao e simples planilha e arquitetura exponencial de alta performance e eu esqueci minha carteira no carro espera."),
+    ]
+    database_session = SessionLocal()
+    try:
+        ctx = Context(request_id="seed-script", db_session=database_session)
+        ep_repo = EpisodeRepository(ctx)
+        turn_repo = TurnAssetRepository(ctx)
+        episode = ep_repo.get_by_key(episode_key)
+        assert episode is not None
+        episode.script_json = {
+            "headline_card": "Debate sobre automacao no trabalho",
+            "bgm_mood": "tense_comedic",
+            "turns": [
+                {
+                    "index": idx,
+                    "speaker": spk,
+                    "emotion": emo,
+                    "tts_style": "satirico",
+                    "text": txt,
+                    "interrupt_prev_ms": intr,
+                    "camera_shot": "closeup",
+                    "reaction_cutaway": None,
+                    "sfx": None,
+                }
+                for idx, (spk, emo, intr, txt) in enumerate(sample_turns)
+            ],
+            "catchphrases_used": [],
+            "callback_ref": None,
+        }
+        ep_repo.update_status(episode, EpisodeStatus.SCRIPTED, "Seeded script", "pytest")
+        t0 = turn_repo.sync_turn_metadata(episode.id, 0, "intelectual", "desprezo", sample_turns[0][3])
+        t1 = turn_repo.sync_turn_metadata(episode.id, 1, "ira", "indignado", sample_turns[1][3])
+        turn_repo.save_audio_and_alignment(t0, "storage/00.wav", 2500, {"words": []})
+        turn_repo.save_audio_and_alignment(t1, "storage/01.wav", 2600, {"words": []})
+        database_session.commit()
+    finally:
+        database_session.close()
+
+
+def test_patch_turn_invalidates_only_edited_turn_and_enforces_word_budget() -> None:
+    """Valida edição cirúrgica (200), preservação do turno vizinho, 404 e 422."""
+    topic_key = _create_qualified_topic()
+    episode_key = client.post(
+        "/episode",
+        json={"topic_key": topic_key, "locale": "pt-BR"},
+        headers=_auth_headers(),
+    ).json()["episode_key"]
+    _seed_scripted_episode_with_cached_turns(episode_key)
+
+    ok_response = client.patch(
+        f"/episode/{episode_key}/turn/1",
+        json={
+            "text": (
+                "Fala isso porque voce nunca precisou parcelar conta de luz "
+                "depois de uma demissao coletiva anunciada por mensagem!"
+            )
+        },
+        headers=_auth_headers(),
+    )
+    assert ok_response.status_code == 200
+    assert "parcelar conta de luz" in ok_response.json()["turn"]["text"]
+
+    # Confirma no banco: turno 0 continua com storage/00.wav; turno 1 foi invalidado!
+    database_session = SessionLocal()
+    try:
+        ctx = Context(request_id="verify-cache", db_session=database_session)
+        ep = EpisodeRepository(ctx).get_by_key(episode_key)
+        assert ep is not None
+        assets = TurnAssetRepository(ctx).list_by_episode(ep.id)
+        assert assets[0].audio_path == "storage/00.wav"
+        assert assets[1].audio_path is None
+    finally:
+        database_session.close()
+
+    not_found = client.patch(
+        f"/episode/{episode_key}/turn/99",
+        json={"emotion": "chocado"},
+        headers=_auth_headers(),
+    )
+    assert not_found.status_code == 404
+    assert not_found.json()["code"] == "ASE002005"
+
+    overflow = client.patch(
+        f"/episode/{episode_key}/turn/1",
+        json={"text": " ".join(["palavra"] * 26)},
+        headers=_auth_headers(),
+    )
+    assert overflow.status_code == 422
+    assert overflow.json()["code"] == "ASE002004"

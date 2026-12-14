@@ -2,7 +2,9 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from src.schemas.script_schema import EmotionId, ReactionCutawaySchema, SfxId
 
 
 class PostEpisodeSchema(BaseModel):
@@ -31,3 +33,22 @@ class PatchEpisodeSchema(BaseModel):
     action: Literal["REQUEUE"]
     reason: str = Field(..., min_length=5, max_length=255)
     actor: str = Field(..., min_length=2, max_length=64)
+
+class PatchEpisodeTurnSchema(BaseModel):
+    """Contrato de entrada do `PATCH /episode/{episode_key}/turn/{turn_index}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str | None = Field(default=None, min_length=3, max_length=220)
+    emotion: EmotionId | None = None
+    tts_style: str | None = Field(default=None, min_length=3, max_length=120)
+    interrupt_prev_ms: int | None = Field(default=None, ge=0, le=400)
+    reaction_cutaway: ReactionCutawaySchema | None = None
+    sfx: SfxId | None = None
+
+    @model_validator(mode="after")
+    def ensure_at_least_one_field_provided(self) -> "PatchEpisodeTurnSchema":
+        """Exige pelo menos um campo enviado no corpo do PATCH (`minProperties: 1`)."""
+        if not self.model_dump(exclude_unset=True):
+            raise ValueError("At least one turn attribute must be provided for PATCH.")
+        return self

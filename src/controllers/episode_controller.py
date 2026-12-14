@@ -1,6 +1,9 @@
 """Controller com a máquina de estados e regras de negócio de `Episode`."""
 
+from copy import deepcopy
 from typing import Any
+
+from pydantic import ValidationError
 
 from src.controllers.base_controller import BaseController
 from src.dtos.episode_dto import EpisodeDTO
@@ -9,18 +12,23 @@ from src.errors import (
     EpisodeNotFound,
     InvalidEpisodeTransition,
     InvalidRequestSchema,
+    ScriptBudgetViolated,
     TopicNotFound,
+    TurnNotFound,
 )
 from src.models.episode import Episode, EpisodeReview
 from src.models.episode_status import EpisodeStatus, ReviewStage
 from src.models.topic_status import TopicStatus
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.topic_repository import TopicRepository
+from src.repositories.turn_asset_repository import TurnAssetRepository
 from src.schemas.episode_schema import (
     PatchEpisodeSchema,
+    PatchEpisodeTurnSchema,
     PostEpisodeReviewSchema,
     PostEpisodeSchema,
 )
+from src.schemas.script_schema import EpisodeScriptSchema
 
 VALID_LOCALES = {"pt-BR", "en-US"}
 VALID_EPISODE_STATUSES = {
@@ -36,6 +44,12 @@ VALID_EPISODE_STATUSES = {
     EpisodeStatus.FAILED,
 }
 FINAL_EPISODE_STATUSES = {EpisodeStatus.PUBLISHED, EpisodeStatus.REJECTED}
+POST_SCRIPT_MEDIA_STATUSES = {
+    EpisodeStatus.AUDIO_READY,
+    EpisodeStatus.VISUALS_READY,
+    EpisodeStatus.RENDERED,
+    EpisodeStatus.AWAITING_APPROVAL,
+}
 
 # Tabela declarativa de transicoes permitidas por revisao HITL:
 # (estado_atual, estagio_review, decisao) -> estado_destino
@@ -66,6 +80,7 @@ class EpisodeController(BaseController):
         super().__init__(__name__)
         self.topic_repository = TopicRepository(self.context)
         self.episode_repository = EpisodeRepository(self.context)
+        self.turn_asset_repository = TurnAssetRepository(self.context)
 
     def create(self, episode_payload: PostEpisodeSchema) -> dict[str, str]:
         """Cria um episódio em `IDEA_FETCHED` para um `Topic` qualificado."""
@@ -239,6 +254,73 @@ class EpisodeController(BaseController):
         episode_response = EpisodeDTO.obj_to_dict(episode)
         self.session.commit()
         return episode_response
+
+    def update_turn(
+        self,
+        episode_key: str,
+        turn_index: int,
+        turn_payload: PatchEpisodeTurnSchema,
+    ) -> dict[str, Any]:
+        """Edita 1 turno revalidando o orçamento de palavras e invalidando só o hash dele."""
+        episode = self._get_episode_or_raise(episode_key)
+        current_status = episode.status.enumerator
+
+        if current_status in FINAL_EPISODE_STATUSES:
+            raise InvalidEpisodeTransition(
+                description=f"Episode '{episode_key}' is in final status '{current_status}'.",
+                translation=f"O episódio '{episode_key}' está em estado final ({current_status}).",
+            )
+        if episode.script_json is None:
+            raise InvalidEpisodeTransition(
+                description=f"Episode '{episode_key}' does not have a generated script yet.",
+                translation=f"O episódio '{episode_key}' ainda não possui roteiro gerado.",
+            )
+
+        updated_script_dict = deepcopy(episode.script_json)
+        turns_list = updated_script_dict.get("turns", [])
+        if turn_index < 0 or turn_index >= len(turns_list):
+            raise TurnNotFound(
+                description=f"Turn index {turn_index} does not exist in episode '{episode_key}'.",
+                translation=f"O turno {turn_index} não existe no episódio '{episode_key}'.",
+            )
+
+        changes = turn_payload.model_dump(exclude_unset=True)
+        turns_list[turn_index].update(changes)
+
+        try:
+            validated_script = EpisodeScriptSchema.model_validate(updated_script_dict)
+        except ValidationError as validation_error:
+            raise ScriptBudgetViolated(
+                description=f"Edited turn violates script constraints: {validation_error}",
+                translation="A edição do turno viola os limites de palavras ou ritmo do roteiro.",
+            ) from validation_error
+
+        updated_turn = validated_script.turns[turn_index]
+        episode.script_json = validated_script.model_dump()
+        turn_asset = self.turn_asset_repository.sync_turn_metadata(
+            episode_id=episode.id,
+            turn_index=turn_index,
+            speaker=updated_turn.speaker,
+            emotion=updated_turn.emotion,
+            text=updated_turn.text,
+        )
+
+        if current_status in POST_SCRIPT_MEDIA_STATUSES:
+            self.episode_repository.update_status(
+                episode=episode,
+                new_status_enumerator=EpisodeStatus.SCRIPT_APPROVED,
+                reason=f"Turn {turn_index} edited; re-queued for selective synthesis",
+                actor="api_turn_editor",
+            )
+
+        response_payload = {
+            "episode_key": episode.episode_key,
+            "episode_status": episode.status.enumerator,
+            "turn": updated_turn.model_dump(),
+            "content_hash": turn_asset.content_hash,
+        }
+        self.session.commit()
+        return response_payload
 
     def _get_episode_or_raise(self, episode_key: str) -> Episode:
         """Busca o episódio por `episode_key` ou levanta `EpisodeNotFound` (404)."""

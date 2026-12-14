@@ -2,9 +2,12 @@
 
 from src.ports.embedding_port import EmbeddingProvider
 from src.ports.llm_port import LLMProvider, LLMResponse
+from src.ports.tts_port import SynthesizedTurnAudio, TTSProvider
 
 __all__ = [
     "EmbeddingProvider",
     "LLMProvider",
     "LLMResponse",
+    "SynthesizedTurnAudio",
+    "TTSProvider"
 ]

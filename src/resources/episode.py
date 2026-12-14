@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from src.controllers.episode_controller import EpisodeController
 from src.schemas.episode_schema import (
     PatchEpisodeSchema,
+    PatchEpisodeTurnSchema,
     PostEpisodeReviewSchema,
     PostEpisodeSchema,
 )
@@ -77,5 +78,19 @@ class EpisodeResource:
         episode_response = controller.requeue_failed(episode_key, payload)
         return JSONResponse(
             content=episode_response,
+            status_code=status.HTTP_200_OK,
+        )
+
+    def on_patch_turn(
+        self,
+        episode_key: str,
+        turn_index: int,
+        payload: PatchEpisodeTurnSchema,
+    ) -> JSONResponse:
+        """Processa `PATCH /episode/{episode_key}/turn/{turn_index}`."""
+        controller = EpisodeController()
+        turn_response = controller.update_turn(episode_key, turn_index, payload)
+        return JSONResponse(
+            content=turn_response,
             status_code=status.HTTP_200_OK,
         )

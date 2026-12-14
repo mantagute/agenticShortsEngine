@@ -86,6 +86,11 @@ def create_app() -> FastAPI:
         episode_resource.on_patch,
         methods=["PATCH"],
     )
+    application.add_api_route(
+        "/episode/{episode_key}/turn/{turn_index}",
+        episode_resource.on_patch_turn,
+        methods=["PATCH"],
+    )
 
     return application
 
