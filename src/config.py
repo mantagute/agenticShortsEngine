@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
     groq_api_key: str | None = Field(default=None, alias="GROQ_API_KEY")
     openrouter_api_key: str | None = Field(default=None, alias="OPENROUTER_API_KEY")
+    api_base_url: str = Field(default="http://127.0.0.1:8000", alias="API_BASE_URL")
+    telegram_bot_token: str | None = Field(default=None, alias="TELEGRAM_BOT_TOKEN")
+    telegram_allowed_chat_id: str | None = Field(
+        default=None,
+        alias="TELEGRAM_ALLOWED_CHAT_ID",
+    )
 
 
 @lru_cache

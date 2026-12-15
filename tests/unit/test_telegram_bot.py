@@ -1,0 +1,360 @@
+"""Testes do `HITLBotController` (segurança fail-closed, edição guiada e carimbos)."""
+
+from typing import Any
+
+from src.connectors.control_plane_client import ControlPlaneAPIError
+from src.controllers.hitl_bot_controller import HITLBotController
+
+
+class _FakeControlPlaneClient:
+    """Dublê em memória de `EpisodeControlPlane` para testar o fluxo HITL."""
+
+    def __init__(self) -> None:
+        self.reviews_submitted: list[dict[str, Any]] = []
+        self.turns_patched: list[tuple[str, int, str]] = []
+        self.fail_next_review: ControlPlaneAPIError | None = None
+        self.turn_texts: dict[int, str] = {
+            0: "Falta mindset para extrair valuation.",
+            1: "Valuation o caralho, paga meu boleto!",
+        }
+
+    def list_episodes(
+        self,
+        status_filter: str,
+        locale: str | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Simula `GET /episodes` retornando 1 item quando o filtro é `SCRIPTED`."""
+        del locale, limit
+        if status_filter != "SCRIPTED":
+            return []
+        return [{"episode_key": "ep-123"}]
+
+    def get_episode(self, episode_key: str) -> dict[str, Any]:
+        """Simula `GET /episode/{episode_key}` refletindo edições em memória."""
+        return {
+            "episode_key": episode_key,
+            "locale": "pt-BR",
+            "headline_card": "Vikings de IA e o Boleto",
+            "status": "SCRIPTED",
+            "total_cost_usd": 0.0,
+            "script_json": {
+                "turns": [
+                    {
+                        "index": 0,
+                        "speaker": "intelectual",
+                        "emotion": "desprezo",
+                        "text": self.turn_texts[0],
+                    },
+                    {
+                        "index": 1,
+                        "speaker": "ira",
+                        "emotion": "indignado",
+                        "text": self.turn_texts[1],
+                    },
+                ]
+            },
+        }
+
+    def submit_review(
+        self,
+        episode_key: str,
+        stage: str,
+        decision: str,
+        reviewer: str,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        """Registra a revisão em memória ou simula erro HTTP da API."""
+        if self.fail_next_review is not None:
+            raise self.fail_next_review
+        record = {
+            "episode_key": episode_key,
+            "stage": stage,
+            "decision": decision,
+            "reviewer": reviewer,
+            "notes": notes,
+        }
+        self.reviews_submitted.append(record)
+        return record
+
+    def patch_turn_text(
+        self,
+        episode_key: str,
+        turn_index: int,
+        new_text: str,
+    ) -> dict[str, Any]:
+        """Registra alterações de fala enviadas e atualiza o estado em memória."""
+        self.turns_patched.append((episode_key, turn_index, new_text))
+        self.turn_texts[turn_index] = new_text
+        return {"episode_key": episode_key, "turn_index": turn_index, "text": new_text}
+
+
+class _FakeHITLMessenger:
+    """Dublê em memória de `HITLMessenger` capturando envios e edições."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
+        self.edited_messages: list[dict[str, Any]] = []
+        self.callbacks: list[tuple[str, str]] = []
+
+    def send_message(
+        self,
+        chat_id: str,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """Armazena a mensagem enviada para inspeção nos asserts."""
+        self.messages.append(
+            {"chat_id": chat_id, "text": text, "reply_markup": reply_markup}
+        )
+
+    def answer_callback_query(self, callback_query_id: str, text: str) -> None:
+        """Armazena a resposta de callback para inspeção nos asserts."""
+        self.callbacks.append((callback_query_id, text))
+
+    def edit_message_text(
+        self,
+        chat_id: str,
+        message_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """Armazena edições in-place de cartões para inspeção nos asserts."""
+        self.edited_messages.append(
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+                "reply_markup": reply_markup,
+            }
+        )
+
+
+def test_unauthorized_chat_id_is_silently_blocked() -> None:
+    """Chat não autorizado não pode listar nem aprovar episódios (fail-closed)."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update({"message": {"chat": {"id": "111"}, "text": "/pending"}})
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-1",
+                "data": "approve_script:ep-123",
+                "message": {"chat": {"id": "111"}, "message_id": 10},
+            }
+        }
+    )
+
+    assert messenger.messages == []
+    assert messenger.edited_messages == []
+    assert api_client.reviews_submitted == []
+
+
+def test_pending_formats_card_with_inline_approval_and_edit_buttons() -> None:
+    """Comando `/pending` envia cartão formatado com Aprovar, Rejeitar e Editar."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/pending"}})
+
+    assert len(messenger.messages) == 1
+    sent = messenger.messages[0]
+    assert "Vikings de IA e o Boleto" in sent["text"]
+    assert "[0] INTELECTUAL" in sent["text"]
+    keyboard = sent["reply_markup"]["inline_keyboard"]
+    assert keyboard[0][0]["callback_data"] == "approve_script:ep-123"
+    assert keyboard[0][1]["callback_data"] == "reject_script:ep-123"
+    assert keyboard[1][0]["callback_data"] == "pick_edit:ep-123"
+
+
+def test_approve_stamps_card_and_removes_inline_buttons() -> None:
+    """Aprovar carimba o cartão original e remove os botões para evitar duplo clique."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-stamp",
+                "data": "approve_script:ep-123",
+                "message": {
+                    "chat": {"id": "999"},
+                    "message_id": 42,
+                    "text": "Cartao original do episodio",
+                },
+            }
+        }
+    )
+
+    assert api_client.reviews_submitted[0]["decision"] == "APPROVED"
+    assert messenger.callbacks == [("cb-stamp", "Roteiro APPROVED!")]
+    assert len(messenger.edited_messages) == 1
+    edited = messenger.edited_messages[0]
+    assert edited["message_id"] == 42
+    assert "✅ DECISÃO: APROVADO (SCRIPT_APPROVED)" in edited["text"]
+    assert "Cartao original do episodio" in edited["text"]
+    assert edited["reply_markup"] == {"inline_keyboard": []}
+
+
+def test_guided_button_edit_flow_updates_turn_and_refreshes_card() -> None:
+    """Edição por botões pede texto via ForceReply e atualiza o cartão in-place."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    # 1. Usuario toca em "Editar Fala"
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-pick",
+                "data": "pick_edit:ep-123",
+                "message": {"chat": {"id": "999"}, "message_id": 55},
+            }
+        }
+    )
+    picker_buttons = messenger.edited_messages[-1]["reply_markup"]["inline_keyboard"]
+    assert picker_buttons[0][1]["callback_data"] == "edit_turn:ep-123:1"
+    assert picker_buttons[1][0]["callback_data"] == "back_card:ep-123"
+
+    # 2. Usuario toca no turno [1] IRA
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-turn",
+                "data": "edit_turn:ep-123:1",
+                "message": {"chat": {"id": "999"}, "message_id": 55},
+            }
+        }
+    )
+    prompt_msg = messenger.messages[-1]
+    assert prompt_msg["reply_markup"] == {"force_reply": True, "selective": True}
+    assert "Editando turno [1] (IRA)" in prompt_msg["text"]
+
+    # 3. Usuario digita apenas o novo texto (sem /edit nem UUID)
+    controller.handle_update(
+        {
+            "message": {
+                "chat": {"id": "999"},
+                "text": "Ninguem aguenta mais discurso de coach no busao!",
+            }
+        }
+    )
+
+    assert api_client.turns_patched == [
+        ("ep-123", 1, "Ninguem aguenta mais discurso de coach no busao!")
+    ]
+    refreshed = messenger.edited_messages[-1]
+    assert refreshed["message_id"] == 55
+    assert "Ninguem aguenta mais discurso de coach no busao!" in refreshed["text"]
+    assert refreshed["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == (
+        "approve_script:ep-123"
+    )
+
+
+def test_cancel_guided_edit_restores_card_and_clears_state() -> None:
+    """Comando `/cancel` interrompe edição guiada e restaura botões originais."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-turn",
+                "data": "edit_turn:ep-123:0",
+                "message": {"chat": {"id": "999"}, "message_id": 77},
+            }
+        }
+    )
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/cancel"}})
+    controller.handle_update(
+        {"message": {"chat": {"id": "999"}, "text": "Mensagem solta apos cancelar"}}
+    )
+
+    assert api_client.turns_patched == []
+    assert "Edição cancelada." in messenger.messages[-1]["text"]
+    assert messenger.edited_messages[-1]["message_id"] == 77
+
+
+def test_edit_command_shortcut_and_validation() -> None:
+    """Atalho `/edit` continua funcionando e valida índice inteiro."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/edit ep-123"}})
+    controller.handle_update(
+        {"message": {"chat": {"id": "999"}, "text": "/edit ep-123 abc Texto"}}
+    )
+    controller.handle_update(
+        {
+            "message": {
+                "chat": {"id": "999"},
+                "text": "/edit ep-123 0 Novo texto ajustado.",
+            }
+        }
+    )
+
+    assert "Uso: /edit" in messenger.messages[0]["text"]
+    assert "número inteiro" in messenger.messages[1]["text"]
+    assert api_client.turns_patched == [("ep-123", 0, "Novo texto ajustado.")]
+
+
+def test_api_error_surfaces_friendly_translation_to_telegram() -> None:
+    """Erro 409 da Control Plane API exibe `code` e `translation` no chat."""
+    api_client = _FakeControlPlaneClient()
+    api_client.fail_next_review = ControlPlaneAPIError(
+        status_code=409,
+        payload={
+            "code": "ASE002003",
+            "translation": "Revisão não permitida no estado atual.",
+        },
+    )
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-3",
+                "data": "approve_script:ep-123",
+                "message": {"chat": {"id": "999"}},
+            }
+        }
+    )
+
+    assert messenger.callbacks == [("cb-3", "Erro ASE002003")]
+    assert "ASE002003" in messenger.messages[0]["text"]
+    assert "Revisão não permitida" in messenger.messages[0]["text"]
