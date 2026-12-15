@@ -20,6 +20,7 @@ def register_request_context_middleware(application: FastAPI) -> None:
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
+        """Injeta `Context` com `request_id` no `ContextVar` e devolve no header."""
         request_id = request.headers.get("X-Request-ID") or str(uuid4())
         request_context = Context(request_id=request_id)
         context_reset_token = request_context_var.set(request_context)

@@ -50,6 +50,7 @@ class AudioPipelineController(BaseController):
         circuit_breaker_config: CircuitBreakerConfig | None = None,
         inter_turn_delay_seconds: float = 0.0,
     ) -> None:
+        """Injeta cascatas de TTS/ASR, engine FFmpeg, storage e pacing opcional."""
         super().__init__(__name__)
         self.tts_providers = tts_providers
         self.asr_providers = asr_providers

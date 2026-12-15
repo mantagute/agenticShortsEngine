@@ -25,6 +25,7 @@ class LLMProviderChain:
         finops_config: FinOpsConfig,
         circuit_breaker_config: CircuitBreakerConfig,
     ) -> None:
+        """Injeta provedores ordenados, repositório de saúde, FinOps e disjuntor."""
         self.providers = providers
         self.provider_repository = provider_repository
         self.finops_config = finops_config

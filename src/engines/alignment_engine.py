@@ -46,6 +46,7 @@ class ProportionalASREngine:
     """Fallback local infinito de `ASRProvider` baseado no peso de caracteres."""
 
     def __init__(self) -> None:
+        """Identifica o engine como provedor local determinístico de fallback."""
         self.provider_name = "local_proportional_asr"
 
     def align_turn(

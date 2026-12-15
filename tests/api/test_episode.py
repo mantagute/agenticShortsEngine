@@ -45,7 +45,9 @@ def _force_episode_status(episode_key: str, target_status: str, attempts: int = 
     """Avança um episódio no banco para simular estágios intermediários nos testes."""
     database_session = SessionLocal()
     try:
-        repository = EpisodeRepository(Context(request_id="test-setup", db_session=database_session))
+        repository = EpisodeRepository(
+            Context(request_id="test-setup", db_session=database_session)
+        )
         episode = repository.get_by_key(episode_key)
         assert episode is not None
         episode.attempts = attempts
@@ -196,13 +198,55 @@ def test_patch_requeue_failed_episode_resets_attempts() -> None:
 def _seed_scripted_episode_with_cached_turns(episode_key: str) -> None:
     """Popula um roteiro válido de 7 turnos e simula WAVs já cacheados nos turnos 0 e 1."""
     sample_turns = [
-        ("intelectual", "desprezo", 0, "E fascinante ver a massa em panico com automacao corporativa quando ela apenas otimiza entregas medianas no mercado atual."),
-        ("ira", "indignado", 180, "Fala isso porque voce nunca teve que pagar aluguel atrasado depois de levar corte surpresa numa reuniao de cinco minutos."),
-        ("caotico", "falando", 120, "Gente se o robo pagar meu boleto e responder email chato por mim eu ate compro pilha alcalina de marca."),
-        ("intelectual", "desprezo", 150, "Tipica mentalidade de escassez quem domina prompt e jargao financeiro sempre escala margem acima da media do setor inteiro."),
-        ("ira", "indignado", 200, "Voce vive numa bolha corporativa desconectada da realidade e quer dar aula de economia domestica para trabalhador cansado."),
-        ("caotico", "chocado", 140, "Espera ai se essa tecnologia fizer minha planilha sozinha eu aceito dividir porcao de batata murcha nessa mesa."),
-        ("intelectual", "chocado", 160, "Nao e simples planilha e arquitetura exponencial de alta performance e eu esqueci minha carteira no carro espera."),
+        (
+            "intelectual",
+            "desprezo",
+            0,
+            "E fascinante ver a massa em panico com automacao corporativa quando "
+            "ela apenas otimiza entregas medianas no mercado atual.",
+        ),
+        (
+            "ira",
+            "indignado",
+            180,
+            "Fala isso porque voce nunca teve que pagar aluguel atrasado depois "
+            "de levar corte surpresa numa reuniao de cinco minutos.",
+        ),
+        (
+            "caotico",
+            "falando",
+            120,
+            "Gente se o robo pagar meu boleto e responder email chato por mim eu "
+            "ate compro pilha alcalina de marca.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            150,
+            "Tipica mentalidade de escassez quem domina prompt e jargao financeiro "
+            "sempre escala margem acima da media do setor inteiro.",
+        ),
+        (
+            "ira",
+            "indignado",
+            200,
+            "Voce vive numa bolha corporativa desconectada da realidade e quer dar "
+            "aula de economia domestica para trabalhador cansado.",
+        ),
+        (
+            "caotico",
+            "chocado",
+            140,
+            "Espera ai se essa tecnologia fizer minha planilha sozinha eu aceito "
+            "dividir porcao de batata murcha nessa mesa.",
+        ),
+        (
+            "intelectual",
+            "chocado",
+            160,
+            "Nao e simples planilha e arquitetura exponencial de alta performance "
+            "e eu esqueci minha carteira no carro espera.",
+        ),
     ]
     database_session = SessionLocal()
     try:
@@ -232,7 +276,9 @@ def _seed_scripted_episode_with_cached_turns(episode_key: str) -> None:
             "callback_ref": None,
         }
         ep_repo.update_status(episode, EpisodeStatus.SCRIPTED, "Seeded script", "pytest")
-        t0 = turn_repo.sync_turn_metadata(episode.id, 0, "intelectual", "desprezo", sample_turns[0][3])
+        t0 = turn_repo.sync_turn_metadata(
+            episode.id, 0, "intelectual", "desprezo", sample_turns[0][3]
+        )
         t1 = turn_repo.sync_turn_metadata(episode.id, 1, "ira", "indignado", sample_turns[1][3])
         turn_repo.save_audio_and_alignment(t0, "storage/00.wav", 2500, {"words": []})
         turn_repo.save_audio_and_alignment(t1, "storage/01.wav", 2600, {"words": []})

@@ -23,6 +23,7 @@ class GeminiLLMConnector:
         model_id: str = "gemini-2.5-flash",
         timeout: httpx2.Timeout = DEFAULT_HTTP_TIMEOUT,
     ) -> None:
+        """Configura chave Google AI Studio, modelo Gemini e timeout HTTP."""
         self.provider_name = "gemini"
         self.api_key = api_key
         self.model_id = model_id
@@ -97,6 +98,7 @@ class OpenAICompatibleLLMConnector:
         extra_headers: dict[str, str] | None = None,
         timeout: httpx2.Timeout = DEFAULT_HTTP_TIMEOUT,
     ) -> None:
+        """Configura provedor compatível com OpenAI Chat Completions."""
         self.provider_name = provider_name
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key

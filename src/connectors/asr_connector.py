@@ -19,6 +19,7 @@ class GroqWhisperASRConnector:
         model_id: str = "whisper-large-v3-turbo",
         timeout: httpx2.Timeout = ASR_HTTP_TIMEOUT,
     ) -> None:
+        """Configura chave Groq, modelo Whisper e timeout HTTP."""
         self.provider_name = "groq_whisper"
         self.api_key = api_key
         self.model_id = model_id

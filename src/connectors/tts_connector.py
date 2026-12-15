@@ -81,6 +81,7 @@ class GeminiTTSConnector:
         timeout: httpx2.Timeout = TTS_HTTP_TIMEOUT,
         max_rpm_retries: int = 2,
     ) -> None:
+        """Configura modelo Gemini TTS, mapa de vozes, timeout e retries RPM."""
         self.provider_name = f"gemini_tts:{model_id}"
         self.api_key = api_key
         self.model_id = model_id

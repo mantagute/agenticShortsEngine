@@ -35,6 +35,7 @@ class CuratorController(BaseController):
         rss_connector: RSSFeedConnector | None = None,
         embedding_provider: EmbeddingProvider | None = None,
     ) -> None:
+        """Injeta cadeia de LLM, conector RSS e motor local de embeddings."""
         super().__init__(__name__)
         self.llm_chain = llm_chain
         self.rss_connector = rss_connector or RSSFeedConnector()

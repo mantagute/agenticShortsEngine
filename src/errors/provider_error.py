@@ -36,6 +36,7 @@ class ProviderCallError(Exception):
         status_code: int | None = None,
         is_rate_limit: bool = False,
     ) -> None:
+        """Armazena provedor de origem, HTTP status e flag de rate-limit."""
         self.provider_name = provider_name
         self.status_code = status_code
         self.is_rate_limit = is_rate_limit

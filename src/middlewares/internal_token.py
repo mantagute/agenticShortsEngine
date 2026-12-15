@@ -23,6 +23,7 @@ def register_internal_token_middleware(application: FastAPI) -> None:
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
+        """Valida `INTERNAL-TOKEN` usando comparação em tempo constante."""
         is_public_route = request.url.path in BYPASS_ENDPOINTS
         if request.method == "OPTIONS" or is_public_route:
             return await call_next(request)

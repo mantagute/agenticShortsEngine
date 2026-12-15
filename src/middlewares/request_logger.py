@@ -22,6 +22,7 @@ def register_request_logger_middleware(application: FastAPI) -> None:
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
+        """Registra início, conclusão e duração em ms de cada requisição HTTP."""
         started_at = perf_counter()
         logger.info("HTTP request started: %s %s", request.method, request.url.path)
 

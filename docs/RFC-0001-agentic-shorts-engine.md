@@ -717,7 +717,7 @@ Para cada decisão, documentamos o preço real da alternativa descartada, o cen�
 | **LLM (Curador + Roteiro)** | Gemini Flash (AI Studio free) | Groq (`llama-3.3-70b` / Qwen free) | OpenRouter `:free` / Mistral free | Por chamada |
 | **Embeddings (Dedup)** | `fastembed` / MiniLM local (CPU, ~120MB) | Gemini Embedding free | TF-IDF + fuzzy match local | Por chamada |
 | **Ingestão de Pautas** | Google Trends RSS + Google News RSS | Reddit `.json` / RSS | Feeds RSS diretos (G1, UOL, Verge, HN) | Por fonte |
-| **TTS (Vozes)** | Edge-TTS (`rate`/`pitch` por emoção) | Kokoro-82M (local CPU) | Piper TTS (local CPU, PT-BR/EN) | **Episódio inteiro** |
+| **TTS (Vozes)** | Gemini Native TTS (`3.8-flash-tts` → `3.8-flash-lite-tts` → `3.1-flash-tts-preview` → `2.5-flash-preview-tts`, pacing + retry 429 RPM) | Qwen3-TTS 0.6B local (`mlx-audio` Apple Silicon, opcional) | Kokoro-82M / Piper local CPU | **Episódio inteiro** |
 | **Alinhamento (`.ass`)** | Groq Whisper (`whisper-large-v3-turbo`) | `faster-whisper` local (`small`/`base` int8) | Proporcional por duração do turno | Por turno |
 | **Visual / Animação** | Lip-Sync leve (GPU local / cota grátis) | **Sprite 3D Reativo** (FFmpeg CPU, USD 0) | — | **Episódio inteiro** |
 | **Infra & Storage** | Oracle Cloud Free Tier (ARM 4 vCPU / 24GB) ou local | Cloudflare R2 Free Tier (10 GB) | Disco local com limpeza pós-publicação | — |
@@ -725,7 +725,9 @@ Para cada decisão, documentamos o preço real da alternativa descartada, o cen�
 * **Alternativa descartada — Fallback por turno em TTS:**
   * *Preço real:* um personagem mudaria de voz no meio da mesma discussão, quebrando a ilusão de elenco.
   * *Quando venceria:* apenas em vídeos de compilação com narradores distintos por bloco.
-* **Por que "não fazer nada" (provedor único sem circuit breaker) foi descartado:** um `429` no Gemini ou instabilidade no Edge-TTS travaria a fila inteira de 4 vídeos/dia em loop de tentativas.
+* **Alternativa descartada — Edge-TTS como provedor primário:**
+  * *Preço real:* nos testes da Semana 2, o Edge-TTS apresentou prosódia robótica e falhou no *code-switching* natural entre português brasileiro e termos técnicos em inglês (*valuation*, *mindset*). Foi substituído pela cascata gratuita `Gemini Native TTS` (`tts_style` com direção de atuação por turno), combinada com *step-level checkpointing* por turno (`episode_turn_asset`), distinção entre `429 RPM` (espera `retryDelay`) e `429 RPD` (abre circuit breaker) e *pacing* cooperativo.
+* **Por que "não fazer nada" (provedor único sem circuit breaker) foi descartado:** um `429` estrutural no Gemini ou indisponibilidade externa travaria a fila inteira de 4 vídeos/dia em loop de tentativas.
 
 ### 4.6 Isolamento de Canais, 2 Projetos GCP e Rampa de Cadência (`1+1/dia` → `2+2/dia`)
 
@@ -737,8 +739,8 @@ Para cada decisão, documentamos o preço real da alternativa descartada, o cen�
 
 ### 4.7 Inversão de Dependência (`src/ports/`) e Arquitetura Evolutiva
 
-* **Proposta:** combinar as camadas do `base-service` com **Ports & Adapters** (Alistair Cockburn, *Arquitetura Hexagonal*; Robert C. Martin, *Clean Architecture*), definindo interfaces `typing.Protocol` em `src/ports/` para as 5 capacidades plugáveis (`LLMProvider`, `EmbeddingProvider`, `TTSProvider`, `ASRProvider`, `VisualRenderer`), de modo que `controllers/` e `ProviderChain` dependam exclusivamente de abstrações — nunca de `EdgeTTSConnector` ou `GeminiConnector`.
-* **Gatilho objetivo de evolução (*Fitness Functions* — Neal Ford, *Building Evolutionary Architectures*):** esta RFC mantém o Monólito Modular enquanto a carga for de **4 vídeos/dia** em CPU local/Oracle Free Tier. Caso o projeto ultrapasse **50–100 vídeos/dia** ou passe a exigir **GPU em nuvem com *autoscaling*** para *Lip-Sync* neural (Tier 1), o caminho de extração já nasce pronto pelas costuras atuais (`episode_turn_asset`, `content_hash`, estados `SCRIPT_APPROVED → AUDIO_READY → VISUALS_READY → RENDERED` e `src/ports/`): extrai-se **apenas o *Media Render Service*** como worker remoto assíncrono, mantendo todo o Control Plane (`Topic`, `Episode`, HITL, FinOps, `Metrics`) no monólito.
+* **Proposta:** combinar as camadas do `base-service` com **Ports & Adapters** (Alistair Cockburn, *Arquitetura Hexagonal*; Robert C. Martin, *Clean Architecture*), definindo interfaces `typing.Protocol` em `src/ports/` para todas as capacidades plugáveis (`LLMProvider`, `EmbeddingProvider`, `TTSProvider`, `ASRProvider`, `VisualRenderer`, `HITLMessenger`, `EpisodeControlPlane`), de modo que `controllers/` e `ProviderChain` dependam exclusivamente de abstrações — nunca de `GeminiTTSConnector`, `TelegramConnector` ou SDKs externos.
+* **Gatilho objetivo de evolução (*Fitness Functions* — Neal Ford, *Building Evolutionary Architectures*):** esta RFC mantém o Monólito Modular enquanto a carga for de **4 vídeos/dia** em CPU local/Oracle Free Tier. Caso o projeto ultrapasse **50–100 vídeos/dia** ou passe a exigir **GPU em nuvem com *autoscaling*** para *Lip-Sync* neural (Tier 1), o caminho de extração já nasce pronto pelas costuras atuais (`episode_turn_asset`, `content_hash`, estados `SCRIPT_APPROVED → AUDIO_READY → VISUALS_READY → RENDERED` e `src/ports/`): extrai-se **apenas o *Media Render Service*** como worker remoto assíncrono, mantendo todo o Control Plane (`Topic`, `Episode`, HITL, FinOps, `Metrics`) no monólito. Da mesma forma, como o Bot Telegram opera como **cliente HTTP puro** via `INTERNAL-TOKEN`, um **React Web Studio** (Fase 2 / Pós-Go-Live) pode ser acoplado sobre a mesma Control Plane API (`GET /episodes`, `PATCH /episode/{key}/turn/{idx}`, `POST /episode/{key}/review`, preview 9:16 sem limite de 50 MB do Telegram e painel FinOps) sem alterar nenhuma linha do backend nem dos workers.
 * **Alternativa descartada — Acoplar os `controllers/` diretamente às classes concretas de `connectors/` e `engines/`:**
   * *Preço real:* exige menos arquivos no início, mas acopla a lógica de negócio a bibliotecas específicas (`edge-tts`, `faster-whisper`, SDKs) e dificulta mocks limpos nos testes unitários.
   * *Quando venceria:* apenas em scripts de automação descartáveis sem requisito de fallback multi-provedor.
@@ -807,17 +809,19 @@ agenticShortsEngine/
 │   ├── schemas/                      # JSON Schemas (additionalProperties: false)
 │   ├── resources/                    # Portas de entrada HTTP (<= ~5 linhas por metodo)
 │   ├── controllers/                  # Regras de negocio, maquina de estados e commit()
-│   ├── ports/                        # Contratos typing.Protocol (LLM, Embedding, TTS, ASR, Visual)
+│   ├── ports/                        # Contratos typing.Protocol (LLM, Embedding, TTS, ASR, Visual, HITL)
 │   ├── repositories/                 # Unica camada com queries SQLAlchemy e geracao de uuid4()
 │   ├── models/                       # Espelhos das tabelas (status importado antes das entidades)
-│   ├── dtos/                         # Traducao model -> dict plano (deepcopy)
-│   ├── connectors/                   # Clientes HTTP externos com TIMEOUT obrigatorio
-│   ├── engines/                      # FFmpeg, alinhamento pre-mix, .ass, Sprite 3D, fastembed
+│   ├── dtos/                         # Traducao model -> dict plano (deepcopy) e presenters HITL
+│   ├── connectors/                   # Clientes HTTP externos (Gemini, Groq, Telegram, ControlPlaneClient)
+│   ├── engines/                      # FFmpeg, alinhamento pre-mix, .ass, Sprite 3D, Feature Hashing
 │   ├── errors/                       # Excecoes tipadas ASE... (title, description, translation, code)
-│   ├── utils/                        # SchemaHandler, validadores Pydantic, hash SHA-256
+│   ├── utils/                        # Loaders YAML/Pydantic, logger JSON, hash SHA-256
 │   └── workers/
+│       ├── week1_runner.py           # Runner E2E da Semana 1 (RSS -> Curador -> Writers' Room)
+│       ├── week2_audio_poc.py        # Runner E2E da Semana 2 (TTS -> Whisper/local -> .ass -> -14 LUFS)
 │       ├── pipeline_worker.py        # Loop de aquisicao de lease e orquestracao de estagios
-│       └── telegram_bot.py           # Cliente HTTP HITL (Stage 1 e Stage 2)
+│       └── telegram_bot.py           # Composition Root HITL (cliente HTTP puro via INTERNAL-TOKEN)
 ├── tests/
 │   ├── unit/                         # Controllers, Pydantic, offsets, circuit breaker, FinOps
 │   ├── integration/                  # Repositories + PostgreSQL real (constraints, SKIP LOCKED)
@@ -845,8 +849,8 @@ agenticShortsEngine/
 ### 5.5 Roadmap de Implementação (4 Semanas — v0.1)
 
 * **Semana 1 — Base, Banco, Contratos & Cérebro:** subir `docker-compose.yml` + `database/database.sql` (Postgres 16), camadas base (`app.py`, middlewares, `errors/`, `SchemaHandler`), `TopicController` + `EpisodeController` + `ProviderChain` de LLM (`Gemini → Groq → OpenRouter`) + coletores + `fastembed` + Sala de Roteiro (3 passos + Pydantic) + **abertura dos 2 projetos GCP e início da auditoria da YouTube Data API v3**.
-* **Semana 2 — Engenharia de Áudio & HITL Estágio 1:** `TTSConnector` (Edge-TTS com perfil acústico + fallback Kokoro/Piper por episódio inteiro) + trim/normalização + alinhamento Whisper **pré-mix** (Groq → `faster-whisper`) + offsets determinísticos + `.ass` colorido + master `-14 LUFS` + Bot Telegram (cliente HTTP) para aprovação de roteiro (`POST /episode/{key}/review`) e edição pontual (`PATCH /episode/{key}/turn/{idx}`).
-* **Semana 3 — Motor Visual Free-First:** Asset Pack 3D (5 expressões × 3 bocas com enquadramento travado) + `VisualRenderer` com **Sprite 3D Reativo FFmpeg** (Tier 2 USD 0) + card de manchete (`0–3s`) + `reaction_cutaway` + composição final `1080x1920`.
+* **Semana 2 — Engenharia de Áudio & HITL Estágio 1 (Concluída):** `GeminiTTSConnector` (cascata gratuita com atuação via `tts_style`, retry `429 RPM`, *pacing* cooperativo e fallback por episódio inteiro), *step-level checkpointing* por `content_hash` SHA-256 em `episode_turn_asset`, trim/WAV 48kHz, alinhamento **pré-mix** (`GroqWhisperASRConnector` → `ProportionalASREngine`), offsets determinísticos, `.ass` colorido, master `-14 LUFS`, e Bot Telegram modular (`HITLMessenger` + `ControlPlaneClient` + `HITLBotController` + `hitl_presenter`) com aprovação/rejeição in-place e edição guiada de turnos (`PATCH /episode/{key}/turn/{idx}`).
+* **Semana 3 — Motor Visual Free-First & Preview no Estágio 2:** Asset Pack 3D (5 expressões × 3 bocas com enquadramento travado) + `VisualRenderer` com **Sprite 3D Reativo FFmpeg** (Tier 2 USD 0) + card de manchete (`0–3s`) + `reaction_cutaway` + composição final `1080x1920` + envio do `.mp4` renderizado para visualização e aprovação no Estágio 2 via Telegram (com porta aberta para futuro **React Web Studio** na Fase 2).
 * **Semana 4 — HITL Estágio 2, Go-Live em Rampa & Métricas:** aprovação final com resumo FinOps no Telegram + `YouTubeConnector` (2 projetos GCP, `private`/`unlisted` enquanto pré-auditoria) + go-live em **1 PT-BR + 1 EN-US/dia** (subindo para **2 + 2/dia** após validação de retenção) + job semanal de `metrics_snapshot`.
 
 ---

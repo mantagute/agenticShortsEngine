@@ -30,6 +30,7 @@ class RSSFeedConnector:
     """Busca e converte feeds XML (Google News, G1, TechCrunch, Reddit, HN)."""
 
     def __init__(self, timeout: httpx2.Timeout = RSS_HTTP_TIMEOUT) -> None:
+        """Inicializa o leitor RSS com timeout explícito para feeds externos."""
         self.timeout = timeout
 
     def fetch_feed(

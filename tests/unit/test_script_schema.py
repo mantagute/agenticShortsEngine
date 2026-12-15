@@ -9,13 +9,55 @@ from src.schemas.script_schema import EpisodeScriptSchema
 def _build_valid_turns() -> list[dict]:
     """Monta 7 turnos válidos totalizando ~133 palavras (<= 22 por turno)."""
     sample_texts = [
-        ("intelectual", "desprezo", 0, "E fascinante ver a massa em panico com automacao corporativa quando ela apenas otimiza entregas medianas no mercado atual."),
-        ("ira", "indignado", 180, "Fala isso porque voce nunca teve que pagar aluguel atrasado depois de levar corte surpresa numa reuniao de cinco minutos."),
-        ("caotico", "falando", 120, "Gente se o robo pagar meu boleto e responder email chato por mim eu ate compro pilha alcalina de marca."),
-        ("intelectual", "desprezo", 150, "Tipica mentalidade de escassez quem domina prompt e cafe superfaturado sempre escala margem acima da media do setor inteiro."),
-        ("ira", "indignado", 200, "Voce literalmente pagou trinta reais num copo de agua morna com espuma e quer dar aula de economia domestica aqui."),
-        ("caotico", "chocado", 140, "Espera ai voce realmente pagou trinta reais nesse cafe enquanto a gente divide porcao de batata murcha nessa mesa."),
-        ("intelectual", "chocado", 160, "Nao e cafe comum e um grao microlote colhido manualmente na montanha e eu esqueci a carteira no carro espera."),
+        (
+            "intelectual",
+            "desprezo",
+            0,
+            "E fascinante ver a massa em panico com automacao corporativa quando "
+            "ela apenas otimiza entregas medianas no mercado atual.",
+        ),
+        (
+            "ira",
+            "indignado",
+            180,
+            "Fala isso porque voce nunca teve que pagar aluguel atrasado depois "
+            "de levar corte surpresa numa reuniao de cinco minutos.",
+        ),
+        (
+            "caotico",
+            "falando",
+            120,
+            "Gente se o robo pagar meu boleto e responder email chato por mim eu "
+            "ate compro pilha alcalina de marca.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            150,
+            "Tipica mentalidade de escassez quem domina prompt e cafe superfaturado "
+            "sempre escala margem acima da media do setor inteiro.",
+        ),
+        (
+            "ira",
+            "indignado",
+            200,
+            "Voce literalmente pagou trinta reais num copo de agua morna com "
+            "espuma e quer dar aula de economia domestica aqui.",
+        ),
+        (
+            "caotico",
+            "chocado",
+            140,
+            "Espera ai voce realmente pagou trinta reais nesse cafe enquanto a "
+            "gente divide porcao de batata murcha nessa mesa.",
+        ),
+        (
+            "intelectual",
+            "chocado",
+            160,
+            "Nao e cafe comum e um grao microlote colhido manualmente na montanha "
+            "e eu esqueci a carteira no carro espera.",
+        ),
     ]
     return [
         {
@@ -80,7 +122,10 @@ def test_missing_cast_member_is_rejected() -> None:
 def test_forbidden_cliche_detection() -> None:
     """Garante detecção case-insensitive de clichês proibidos de LLM."""
     turns = _build_valid_turns()
-    turns[6]["text"] = "No final das contas esse grao microlote da montanha custou caro e eu esqueci minha carteira no carro."
+    turns[6]["text"] = (
+        "No final das contas esse grao microlote da montanha custou caro e eu "
+        "esqueci minha carteira no carro."
+    )
     script = EpisodeScriptSchema.model_validate(
         {
             "headline_card": "Empresa corta vagas junior por causa de IA",

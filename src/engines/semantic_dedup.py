@@ -21,6 +21,7 @@ class HashedNgramEmbeddingEngine:
     """
 
     def __init__(self, dimensions: int = 256) -> None:
+        """Define a dimensionalidade do espaço de Feature Hashing (`256` padrão)."""
         self.provider_name = "local_hashed_ngram"
         self.dimensions = dimensions
 
