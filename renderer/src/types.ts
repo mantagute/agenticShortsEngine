@@ -1,0 +1,142 @@
+/**
+ * @file Contratos de tipagem estrita da engine visual Remotion (`renderer/`).
+ *
+ * Espelha os contratos Python definidos em `src/ports/visual_port.py` e
+ * `src/schemas/script_schema.py`. Todos os timestamps da timeline chegam já
+ * convertidos para milissegundos absolutos na linha do tempo do episódio.
+ *
+ * Mantém exclusivamente definições de tipo (zero estado ou constantes de estilo
+ * em runtime, que vivem centralizadas em `theme.ts`).
+ */
+
+/** Identificador fixo de cada persona do elenco recorrente. */
+export type SpeakerId = "intelectual" | "ira" | "caotico";
+
+/** Emoções permitidas para seleção no Asset Pack 3D (5 expressões por persona). */
+export type EmotionId = "neutro" | "falando" | "indignado" | "desprezo" | "chocado";
+
+/** Estados discretos de abertura bucal extraídos do envelope RMS (`60ms`). */
+export type MouthState = "closed" | "half" | "open";
+
+/** Enquadramentos suportados pelo compositor vertical 9:16. */
+export type CameraShot = "closeup" | "medium" | "split";
+
+/** Efeitos sonoros pontuais suportados pelo roteiro para acionar impacto visual. */
+export type SfxId = "vine_boom" | "sigh" | "record_scratch" | "coffee_sip";
+
+/** Janela temporal absoluta (em `ms`) contendo estado de boca e piscada. */
+export type MouthKeyframeProp = {
+  /** Início absoluto da janela em milissegundos. */
+  startMs: number;
+  /** Fim absoluto da janela em milissegundos. */
+  endMs: number;
+  /** Abertura bucal quantizada via DSP RMS. */
+  mouthState: MouthState;
+  /** Indica se os olhos piscam durante esta janela. */
+  isBlinking: boolean;
+};
+
+/** Palavra alinhada em tempo absoluto (Groq Whisper pré-mix ou fallback local). */
+export type AlignedWordProp = {
+  /** Token de texto exibido na legenda karaokê. */
+  word: string;
+  /** Início absoluto da pronúncia da palavra em milissegundos. */
+  startMs: number;
+  /** Fim absoluto da pronúncia da palavra em milissegundos. */
+  endMs: number;
+};
+
+/** Corte visual silencioso para mostrar reação de outro personagem ao final do turno. */
+export type ReactionCutawayProp = {
+  /** Personagem ouvinte que reage ao turno atual. */
+  speaker: SpeakerId;
+  /** Expressão facial exibida no corte de reação. */
+  emotion: EmotionId;
+  /** Duração do corte antes do término do turno (em milissegundos). */
+  durationMs: number;
+};
+
+/** Turno completo posicionado na linha do tempo absoluta do episódio. */
+export type TurnProp = {
+  /** Índice sequencial 0-based do turno no roteiro. */
+  turnIndex: number;
+  /** Personagem falando neste turno. */
+  speaker: SpeakerId;
+  /** Emoção selecionada para o sprite principal do turno. */
+  emotion: EmotionId;
+  /** Início absoluto do turno após cálculo determinístico de sobreposições (`ms`). */
+  startMs: number;
+  /** Término absoluto do turno na timeline do episódio (`ms`). */
+  endMs: number;
+  /** Enquadramento de câmera deste turno. */
+  cameraShot: CameraShot;
+  /** Efeito sonoro associado ao turno (dispara micro tremor em impactos). */
+  sfx: SfxId | null;
+  /** Reação silenciosa opcional nos últimos milissegundos do turno. */
+  reactionCutaway: ReactionCutawayProp | null;
+  /** Curva discreta de keyframes de boca gerada a partir do WAV isolado. */
+  mouthKeyframes: MouthKeyframeProp[];
+  /** Palavras deslocadas para o relógio absoluto do episódio para legendagem. */
+  words: AlignedWordProp[];
+};
+
+/**
+ * Payload raiz recebido pelo Remotion via `--props` (`render_props.json`).
+ *
+ * Declarado como `type` (e não `interface`) para satisfazer a restrição
+ * `Record<string, unknown>` exigida pelo componente `<Composition>` do Remotion v4.
+ */
+export type RenderEpisodeProps = {
+  /** Identificador UUID externo do episódio para rastreabilidade. */
+  episodeKey: string;
+  /** Locale do canal (`pt-BR` ou `en-US`). */
+  locale: string;
+  /** Manchete editorial exibida nos primeiros 3 segundos (gancho visual). */
+  headlineCard: string;
+  /** Caminho relativo em `public/` para a trilha masterizada (`-14 LUFS`). */
+  masterAudioFile: string;
+  /** Quantidade total de frames calculada a partir de `masterDurationMs` e `fps`. */
+  durationInFrames: number;
+  /** Taxa de quadros da composição (`30` fps padrão). */
+  fps: number;
+  /** Largura da composição vertical (`1080` px). */
+  width: number;
+  /** Altura da composição vertical (`1920` px). */
+  height: number;
+  /** Lista ordenada de turnos sincronizados com o áudio master. */
+  turns: TurnProp[];
+};
+
+/** Tokens visuais associados a uma persona no palco e nas legendas. */
+export type SpeakerVisualTheme = {
+  /** Cor primária de destaque, barra de progresso e palavra ativa. */
+  accent: string;
+  /** Cor de brilho/halo projetado no fundo e ao redor do sprite. */
+  glow: string;
+  /** Rótulo exibido acima da legenda karaokê. */
+  label: string;
+};
+
+/** Resultado da resolução do turno ativo para um instante `currentMs`. */
+export type ActiveTurnResolution = {
+  /** Turno em exibição no instante consultado, ou `null` se lista vazia. */
+  activeTurn: TurnProp | null;
+  /** Turno imediatamente anterior (usado para escolher o ouvinte em modo `split`). */
+  previousTurn: TurnProp | null;
+};
+
+/** Estado facial instantâneo de um personagem falante em `currentMs`. */
+export type MouthVisualState = {
+  /** Abertura da boca neste instante. */
+  mouthState: MouthState;
+  /** Indica se os olhos estão piscando neste instante. */
+  isBlinking: boolean;
+};
+
+/** Deslocamento em pixels aplicado ao palco durante micro tremor de impacto. */
+export type ScreenShakeOffset = {
+  /** Deslocamento horizontal em pixels. */
+  offsetX: number;
+  /** Deslocamento vertical em pixels. */
+  offsetY: number;
+};

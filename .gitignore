@@ -14,3 +14,7 @@ storage/
 
 # SO / IDE
 .DS_Store
+
+# Renderer Remotion (Node/TS)
+renderer/node_modules/
+renderer/out/
