@@ -5,6 +5,14 @@ from src.ports.embedding_port import EmbeddingProvider
 from src.ports.hitl_port import EpisodeControlPlane, HITLMessenger
 from src.ports.llm_port import LLMProvider, LLMResponse
 from src.ports.tts_port import SynthesizedTurnAudio, TTSProvider
+from src.ports.visual_port import (
+    MouthKeyframe,
+    MouthState,
+    RenderedVideoResult,
+    RenderEpisodeRequest,
+    VisualRenderer,
+    VisualTurnInput,
+)
 
 __all__ = [
     "AlignedWord",
@@ -14,7 +22,13 @@ __all__ = [
     "HITLMessenger",
     "LLMProvider",
     "LLMResponse",
+    "MouthKeyframe",
+    "MouthState",
+    "RenderedVideoResult",
+    "RenderEpisodeRequest",
     "SynthesizedTurnAudio",
     "TTSProvider",
     "TurnAlignment",
+    "VisualRenderer",
+    "VisualTurnInput",
 ]

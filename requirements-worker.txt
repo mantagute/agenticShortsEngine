@@ -1,1 +1,2 @@
 -r requirements-api.txt
+pillow>=11.0.0
