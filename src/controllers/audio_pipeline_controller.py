@@ -37,6 +37,15 @@ from src.repositories.turn_asset_repository import TurnAssetRepository
 from src.schemas.script_schema import EpisodeScriptSchema
 from src.utils.config_loader import CircuitBreakerConfig, load_engine_settings
 
+TTS_CACHE_VERSION = "v2"
+RESYNTH_ALLOWED_STATUSES = {
+    EpisodeStatus.SCRIPT_APPROVED,
+    EpisodeStatus.AUDIO_READY,
+    EpisodeStatus.VISUALS_READY,
+    EpisodeStatus.RENDERED,
+    EpisodeStatus.AWAITING_APPROVAL,
+}
+
 
 class AudioPipelineController(BaseController):
     """Orquestra síntese, alinhamento pré-mix, legendas `.ass` e master `-14 LUFS`."""
@@ -62,7 +71,11 @@ class AudioPipelineController(BaseController):
         self.turn_asset_repository = TurnAssetRepository(self.context)
         self.provider_repository = ProviderRepository(self.context)
 
-    def synthesize_episode(self, episode_key: str) -> dict[str, Any]:
+    def synthesize_episode(
+        self,
+        episode_key: str,
+        allow_resynthesize: bool = False,
+    ) -> dict[str, Any]:
         """Executa toda a cadeia de áudio pré-mix e transiciona para `AUDIO_READY`."""
         episode = self.episode_repository.get_by_key(episode_key)
         if episode is None:
@@ -70,7 +83,12 @@ class AudioPipelineController(BaseController):
                 description=f"Episode '{episode_key}' was not found.",
                 translation=f"O episódio '{episode_key}' não foi encontrado.",
             )
-        if episode.status.enumerator != EpisodeStatus.SCRIPT_APPROVED:
+        allowed_statuses = (
+            RESYNTH_ALLOWED_STATUSES
+            if allow_resynthesize
+            else {EpisodeStatus.SCRIPT_APPROVED}
+        )
+        if episode.status.enumerator not in allowed_statuses:
             raise InvalidEpisodeTransition(
                 description=(
                     f"Audio pipeline requires SCRIPT_APPROVED; got '{episode.status.enumerator}'."
@@ -213,7 +231,7 @@ class AudioPipelineController(BaseController):
                 speaker=turn.speaker,
                 emotion=turn.emotion,
                 text=turn.text,
-                voice_signature=tts_provider.provider_name,
+                voice_signature=f"{tts_provider.provider_name}:{TTS_CACHE_VERSION}",
             )
             cached_audio = Path(asset.audio_path) if asset.audio_path else None
             if (

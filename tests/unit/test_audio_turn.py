@@ -98,3 +98,115 @@ def test_gemini_tts_writes_valid_24khz_wav_from_pcm_response(
     assert result.cost_micros == 0
     assert output_wav.exists()
     assert AudioTurnEngine.measure_wav_duration_ms(output_wav) == 500
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg binary not installed")
+def test_gemini_tts_writes_riff_wav_directly_and_uses_speech_metadata_for_3_8(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preserva RIFF WAV único do Gemini 3.8 sem ruído C2PA e sem vazar prompt."""
+    inner_wav = tmp_path / "inner.wav"
+    _write_sine_wav(inner_wav, duration_ms=400, sample_rate=24000)
+    wav_with_c2pa_trailer = inner_wav.read_bytes() + b"JUNK\x18\x00\x00\x00trainedAlgorithmicMedia!"
+    encoded_wav = base64.b64encode(wav_with_c2pa_trailer).decode("ascii")
+    captured_body: dict = {}
+
+    class _FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/wav",
+                                        "data": encoded_wav,
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    def _fake_post(*args, **kwargs):
+        del args
+        captured_body.update(kwargs["json"])
+        return _FakeResponse()
+
+    monkeypatch.setattr(httpx2, "post", _fake_post)
+
+    raw_output = tmp_path / "gemini_38_raw.wav"
+    clean_output = tmp_path / "gemini_38_clean.wav"
+    GeminiTTSConnector(api_key="test-key", model_id="gemini-3.8-flash-tts").synthesize_to_file(
+        text="Valuation o caramba!",
+        locale="pt-BR",
+        speaker="ira",
+        tts_style="indignado e rapido",
+        output_path=raw_output,
+    )
+
+    request_part = captured_body["contents"][0]["parts"][0]
+    assert request_part["text"] == "Valuation o caramba!"
+    assert "indignado e rapido" in request_part["speechMetadata"]["style"]
+
+    raw_bytes = raw_output.read_bytes()
+    assert raw_bytes[:4] == b"RIFF"
+    assert raw_bytes[44:48] != b"RIFF"
+
+    AudioTurnEngine().trim_and_normalize_turn(raw_output, clean_output)
+    with wave.open(str(clean_output), "rb") as wav_file:
+        samples = struct.unpack(f"<{wav_file.getnframes()}h", wav_file.readframes(-1))
+    assert max(abs(sample) for sample in samples) < 20000
+
+
+def test_gemini_tts_legacy_model_omits_speech_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Modelos 2.5/3.1 não enviam `speechMetadata` nem instruções longas em inglês."""
+    encoded_pcm = base64.b64encode(b"\x00\x00" * 6000).decode("ascii")
+    captured_body: dict = {}
+
+    class _FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"inlineData": {"data": encoded_pcm}}]}}
+                ]
+            }
+
+    def _fake_post(*args, **kwargs):
+        del args
+        captured_body.update(kwargs["json"])
+        return _FakeResponse()
+
+    monkeypatch.setattr(httpx2, "post", _fake_post)
+
+    GeminiTTSConnector(
+        api_key="test-key",
+        model_id="gemini-2.5-flash-preview-tts",
+    ).synthesize_to_file(
+        text="Valuation o caramba!",
+        locale="pt-BR",
+        speaker="ira",
+        tts_style="indignado",
+        output_path=tmp_path / "legacy.wav",
+    )
+
+    request_part = captured_body["contents"][0]["parts"][0]
+    assert "speechMetadata" not in request_part
+    assert "Say ONLY" not in request_part["text"]
+    assert "Valuation o caramba!" in request_part["text"]

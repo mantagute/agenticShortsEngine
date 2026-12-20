@@ -6,7 +6,8 @@ from pathlib import Path
 
 SILENCE_FILTER = (
     "silenceremove=start_periods=1:start_duration=0.03:start_threshold=-42dB:"
-    "stop_periods=-1:stop_duration=0.14:stop_threshold=-42dB"
+    "stop_periods=-1:stop_duration=0.14:stop_threshold=-42dB,"
+    "afade=t=in:d=0.01"
 )
 
 class AudioTurnEngine:

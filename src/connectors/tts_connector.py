@@ -11,6 +11,7 @@ import re
 import time
 import wave
 from pathlib import Path
+from typing import Any
 
 import httpx2
 
@@ -68,6 +69,45 @@ def _extract_rpm_retry_delay_seconds(error_body: str) -> float | None:
     return None
 
 
+def _supports_speech_metadata(model_id: str) -> bool:
+    """Indica se o modelo Gemini TTS aceita `speechMetadata` separado de `text`."""
+    return "3.8" in model_id.lower()
+
+
+def _is_riff_wav(audio_bytes: bytes) -> bool:
+    """Detecta se os bytes retornados já constituem um container `RIFF...WAVE`."""
+    return len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE"
+
+
+def _build_request_part(
+    model_id: str,
+    text: str,
+    locale: str,
+    tts_style: str,
+) -> dict[str, Any]:
+    """Monta a part de requisição evitando vazamento de instruções no áudio.
+
+    Modelos `gemini-3.8-*-tts` tratam `text` como fala estritamente literal e
+    recebem direção de atuação em `speechMetadata.style`. Modelos legados
+    (`2.5`/`3.1`) recebem um prefixo curto no próprio idioma do diálogo.
+    """
+    style = tts_style.strip()
+    language_hint = LOCALE_ACTING_HINTS.get(locale, locale)
+
+    if _supports_speech_metadata(model_id):
+        style_directive = f"{language_hint}; {style}" if style else language_hint
+        return {
+            "text": text,
+            "speechMetadata": {"style": style_directive},
+        }
+
+    if not style:
+        return {"text": text}
+    if locale.lower().startswith("pt"):
+        return {"text": f"Fale ({style}): {text}"}
+    return {"text": f"Say ({style}): {text}"}
+
+
 class GeminiTTSConnector:
     """Connector primário gratuito usando Gemini Native TTS com atuação por estilo."""
 
@@ -109,15 +149,16 @@ class GeminiTTSConnector:
     ) -> SynthesizedTurnAudio:
         """Gera áudio atuado via Gemini TTS e grava WAV PCM 24kHz em `output_path`."""
         voice_name = self.resolve_voice_id(speaker)
-        language_hint = LOCALE_ACTING_HINTS.get(locale, locale)
-        prompt_text = (
-            f"Speak in {language_hint}, using this acting direction ({tts_style}). "
-            f"Say ONLY the exact dialogue below, nothing else:\n{text}"
+        request_part = _build_request_part(
+            model_id=self.model_id,
+            text=text,
+            locale=locale,
+            tts_style=tts_style,
         )
 
         endpoint_url = f"{self.BASE_URL}/models/{self.model_id}:generateContent"
         request_body = {
-            "contents": [{"parts": [{"text": prompt_text}]}],
+            "contents": [{"parts": [request_part]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
@@ -163,8 +204,10 @@ class GeminiTTSConnector:
 
         payload = response.json()
         try:
-            b64_pcm = payload["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
-            pcm_bytes = base64.b64decode(b64_pcm)
+            inline_data = payload["candidates"][0]["content"]["parts"][0]["inlineData"]
+            b64_audio = inline_data["data"]
+            mime_type = str(inline_data.get("mimeType", "")).lower()
+            audio_bytes = base64.b64decode(b64_audio)
         except (KeyError, IndexError, TypeError, ValueError) as parse_error:
             raise ProviderCallError(
                 provider_name=self.provider_name,
@@ -172,11 +215,15 @@ class GeminiTTSConnector:
             ) from parse_error
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(output_path), "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(GEMINI_PCM_SAMPLE_RATE)
-            wav_file.writeframes(pcm_bytes)
+        if _is_riff_wav(audio_bytes) or "wav" in mime_type:
+            # Preserva container RIFF original para que o FFmpeg ignore chunks finais (C2PA/IPTC).
+            output_path.write_bytes(audio_bytes)
+        else:
+            with wave.open(str(output_path), "wb") as wav_file:
+                wav_file.setnchannels(1)
+                wav_file.setsampwidth(2)
+                wav_file.setframerate(GEMINI_PCM_SAMPLE_RATE)
+                wav_file.writeframes(audio_bytes)
 
         return SynthesizedTurnAudio(
             raw_audio_path=output_path,

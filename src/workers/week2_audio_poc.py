@@ -74,7 +74,10 @@ def resolve_target_episode_key(
     )
 
 
-def run_week2_audio_poc(explicit_episode_key: str | None = None) -> None:
+def run_week2_audio_poc(
+    explicit_episode_key: str | None = None,
+    resynth: bool = False,
+) -> None:
     """Aprova o roteiro (se necessário) e executa o pipeline completo de áudio."""
     database_session = SessionLocal()
     context = Context(request_id=f"week2-{uuid4().hex[:8]}", db_session=database_session)
@@ -102,7 +105,10 @@ def run_week2_audio_poc(explicit_episode_key: str | None = None) -> None:
             asr_providers=asr_chain,
             inter_turn_delay_seconds=18.0,
         )
-        synthesis_result = audio_pipeline.synthesize_episode(episode_key)
+        synthesis_result = audio_pipeline.synthesize_episode(
+            episode_key,
+            allow_resynthesize=resynth,
+        )
 
         summary = {
             "episode_key": episode_key,
@@ -121,5 +127,7 @@ def run_week2_audio_poc(explicit_episode_key: str | None = None) -> None:
 
 
 if __name__ == "__main__":
-    cli_episode_key = sys.argv[1] if len(sys.argv) > 1 else None
-    run_week2_audio_poc(cli_episode_key)
+    cli_args = [arg for arg in sys.argv[1:] if arg != "--resynth"]
+    resynth_flag = "--resynth" in sys.argv[1:]
+    cli_episode_key = cli_args[0] if cli_args else None
+    run_week2_audio_poc(cli_episode_key, resynth=resynth_flag)
