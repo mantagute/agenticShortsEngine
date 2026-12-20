@@ -26,7 +26,7 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v1"
+PROMPT_VERSION = "writers_room_v2"
 MAX_VALIDATION_RETRIES = 3
 
 class WritersRoomController(BaseController):
@@ -114,6 +114,8 @@ class WritersRoomController(BaseController):
         for persona_id, persona in self.personas.items():
             loc = persona.locales[episode.locale]  # type: ignore[index]
             cast_profiles[persona_id] = {
+                "display_name": loc.display_name,
+                "roast_nicknames_used_by_others": loc.roast_nicknames,
                 "archetype": loc.archetype,
                 "tone_notes": loc.tone_notes,
                 "camaraderie_chassis": persona.camaraderie_chassis,
@@ -162,7 +164,10 @@ class WritersRoomController(BaseController):
         system_prompt = (
             "You are the Dialogue Writer. Write a fast-paced 8 or 9 turn debate in the target "
             "language exposing each character's dominant_flaw. All 3 speakers (intelectual, ira, "
-            "caotico) must speak. Aim for 16-19 words per turn (~140 total words). Return JSON."
+            "caotico) must speak. Characters MUST address and roast each other using their "
+            "display_name and roast_nicknames_used_by_others (never defaulting to generic "
+            "'você'/'you'), while keeping the JSON speaker field strictly 'intelectual', 'ira', "
+            "or 'caotico'. Aim for 16-19 words per turn (~140 total words). Return JSON."
         )
         user_prompt = f"CONTEXT:\n{context_block}\n\nBEAT_SHEET:\n{beat_sheet_json}"
         return self.llm_chain.generate_json(
@@ -202,6 +207,12 @@ class WritersRoomController(BaseController):
             "6. Include at least 2 turns (index >= 1) with interrupt_prev_ms between 120 "
             "and 240, and 1 or 2 non-null reaction_cutaway moments.\n"
             "7. Keep turns 0 and 1 free of heavy profanity (YouTube Ad-Friendly opening).\n"
+            "8. At least 2-3 turns MUST directly roast another speaker using their display_name "
+            "or roast_nicknames_used_by_others from CONTEXT instead of generic 'você'/'you' "
+            "(e.g. teasing intelectual as Enzo/CEO de MEI/playboy or Brad/trust-fund founder, "
+            "ira as Sol/esquisito/militante de ecobag or River/tote-bag activist, caotico as "
+            "Carlão/afegão médio/CLT or Steve/average Joe/9-to-5 NPC). Keep JSON speaker values "
+            "strictly 'intelectual', 'ira', or 'caotico'.\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 

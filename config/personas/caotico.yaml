@@ -9,11 +9,23 @@ allowed_emotions:
   - desprezo
 locales:
   pt-BR:
+    display_name: "Carlão"
+    roast_nicknames:
+      - "afegão médio"
+      - "CLT cansado"
+      - "medíocre de carteirinha"
+      - "guerreiro do busão"
     archetype: "Brasileiro Medio / Sobrevivente"
     tone_notes: "Humor absurdo e pratico, giria natural sem caricatura forcada, corta o discurso serio com logica torta."
     tts_rate: "+4%"
     tts_pitch: "+0Hz"
   en-US:
+    display_name: "Steve"
+    roast_nicknames:
+      - "average Joe"
+      - "9-to-5 NPC"
+      - "mediocre cubicle survivor"
+      - "bare-minimum legend"
     archetype: "Gen-Z Doomscroller"
     tone_notes: "Deadpan internet humor, absurd practical takes, cuts serious arguments with chaotic honesty."
     tts_rate: "+4%"

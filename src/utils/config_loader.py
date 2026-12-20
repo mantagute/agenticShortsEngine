@@ -72,6 +72,8 @@ class PersonaLocaleConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    display_name: str = Field(..., min_length=2)
+    roast_nicknames: list[str] = Field(default_factory=list)
     archetype: str = Field(..., min_length=3)
     tone_notes: str = Field(..., min_length=5)
     tts_rate: str = Field(..., pattern=r"^[+-]\d+%$")
