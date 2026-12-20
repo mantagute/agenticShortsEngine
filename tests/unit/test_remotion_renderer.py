@@ -78,6 +78,9 @@ def _build_sample_request(tmp_path: Path) -> RenderEpisodeRequest:
             words=[AlignedWord("Paga", 0, 450), AlignedWord("boleto!", 450, 1100)],
         ),
     ]
+    news_preview_jpg = tmp_path / "news_preview.jpg"
+    news_preview_jpg.write_bytes(b"fake-news-jpg")
+
     return RenderEpisodeRequest(
         episode_key="ep-remotion-test",
         locale="pt-BR",
@@ -87,6 +90,16 @@ def _build_sample_request(tmp_path: Path) -> RenderEpisodeRequest:
         master_duration_ms=2050,
         turns=turns,
         output_mp4_path=tmp_path / "out" / "final.mp4",
+        news_source_name="TechCrunch",
+        news_source_domain="techcrunch.com",
+        news_original_title="There's more to the AI viking slop",
+        news_published_label="13 dez 2026",
+        news_preview_image_path=news_preview_jpg,
+        speaker_display_names={
+            "intelectual": "ENZO",
+            "ira": "SOL",
+            "caotico": "CARLÃO",
+        },
     )
 
 
@@ -99,6 +112,18 @@ def test_build_remotion_props_shifts_mouth_keyframes_and_words_to_absolute_clock
     props = build_remotion_props(request, fps=30)
 
     assert props["episodeKey"] == "ep-remotion-test"
+    assert props["newsCard"] == {
+        "sourceName": "TechCrunch",
+        "sourceDomain": "techcrunch.com",
+        "originalTitle": "There's more to the AI viking slop",
+        "publishedLabel": "13 dez 2026",
+        "previewImageFile": "news_preview.jpg",
+    }
+    assert props["speakerDisplayNames"] == {
+        "intelectual": "ENZO",
+        "ira": "SOL",
+        "caotico": "CARLÃO",
+    }
     assert props["durationInFrames"] == 62
     assert props["masterAudioFile"] == "master.wav"
     assert len(props["turns"]) == 2
@@ -134,6 +159,7 @@ def test_remotion_renderer_stages_assets_and_invokes_cli_with_high_quality_flags
         captured["props_exists"] = props_path.exists()
         captured["props_json"] = json.loads(props_path.read_text(encoding="utf-8"))
         captured["master_staged"] = (public_dir / "master.wav").exists()
+        captured["news_preview_staged"] = (public_dir / "news_preview.jpg").exists()
         captured["sprite_staged"] = (
             public_dir / "sprites" / "ira" / "indignado_open.png"
         ).exists()
@@ -151,6 +177,7 @@ def test_remotion_renderer_stages_assets_and_invokes_cli_with_high_quality_flags
     assert captured["cwd"] == str(fake_renderer_dir.resolve())
     assert captured["props_exists"] is True
     assert captured["master_staged"] is True
+    assert captured["news_preview_staged"] is True
     assert captured["sprite_staged"] is True
     assert "--crf" in captured["command"]
     assert "18" in captured["command"]

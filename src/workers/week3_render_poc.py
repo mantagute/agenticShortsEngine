@@ -14,6 +14,7 @@ from src.database import Context, SessionLocal, request_context_var
 from src.engines.remotion_renderer import RemotionVisualRenderer
 from src.models.episode_status import EpisodeStatus
 
+
 def resolve_audio_ready_episode_key(
     episode_controller: EpisodeController,
     explicit_episode_key: str | None,
@@ -36,7 +37,10 @@ def resolve_audio_ready_episode_key(
         "Rode `python -m src.workers.week2_audio_poc` primeiro."
     )
 
-def run_week3_render_poc(explicit_episode_key: str | None = None) -> None:
+def run_week3_render_poc(
+    explicit_episode_key: str | None = None,
+    rerender: bool = False,
+) -> None:
     """Renderiza o `.mp4` vertical 9:16 via Remotion e exibe o resumo JSON."""
     database_session = SessionLocal()
     context = Context(request_id=f"week3-{uuid4().hex[:8]}", db_session=database_session)
@@ -50,7 +54,7 @@ def run_week3_render_poc(explicit_episode_key: str | None = None) -> None:
         )
         remotion_renderer = RemotionVisualRenderer()
         render_controller = RenderController(visual_renderers=[remotion_renderer])
-        result = render_controller.render_episode(episode_key)
+        result = render_controller.render_episode(episode_key, allow_rerender=rerender)
 
         summary = {
             "episode_key": episode_key,
@@ -67,6 +71,9 @@ def run_week3_render_poc(explicit_episode_key: str | None = None) -> None:
         request_context_var.reset(reset_token)
         database_session.close()
 
+
 if __name__ == "__main__":
-    cli_episode_key = sys.argv[1] if len(sys.argv) > 1 else None
-    run_week3_render_poc(cli_episode_key)
+    cli_args = [arg for arg in sys.argv[1:] if arg != "--rerender"]
+    rerender_flag = "--rerender" in sys.argv[1:]
+    cli_episode_key = cli_args[0] if cli_args else None
+    run_week3_render_poc(cli_episode_key, rerender=rerender_flag)

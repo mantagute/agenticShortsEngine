@@ -5,10 +5,11 @@
  * testes unitários diretos em Node sobre os dados da timeline absoluta (`ms`).
  */
 
-import { ALL_SPEAKERS, TIMING_CONSTANTS } from "../theme";
+import { TIMING_CONSTANTS } from "../theme";
 import {
   ActiveTurnResolution,
   AlignedWordProp,
+  CameraTransform,
   EmotionId,
   MouthState,
   MouthVisualState,
@@ -87,26 +88,6 @@ export function isInReactionCutaway(turn: TurnProp, currentMs: number): boolean 
 }
 
 /**
- * Define quem aparece como ouvinte em planos divididos (`cameraShot === "split"`).
- *
- * Prioriza quem acabou de falar antes da interrupção para reforçar o conflito;
- * no primeiro turno da cena, seleciona deterministicamente outro integrante.
- *
- * @param activeSpeaker Personagem que está falando agora.
- * @param previousSpeaker Personagem do turno anterior, caso exista.
- * @returns Identificador do personagem ouvinte diferente de `activeSpeaker`.
- */
-export function resolveListenerSpeaker(
-  activeSpeaker: SpeakerId,
-  previousSpeaker: SpeakerId | null,
-): SpeakerId {
-  if (previousSpeaker !== null && previousSpeaker !== activeSpeaker) {
-    return previousSpeaker;
-  }
-  return ALL_SPEAKERS.find((candidate) => candidate !== activeSpeaker) ?? "caotico";
-}
-
-/**
  * Retorna o bloco de palavras visível na legenda karaokê no instante `currentMs`.
  *
  * @param words Palavras alinhadas do turno em milissegundos absolutos.
@@ -178,4 +159,79 @@ export function buildSpriteAssetPath(
   mouthState: MouthState,
 ): string {
   return `sprites/${speaker}/${emotion}_${mouthState}.png`;
+}
+
+/**
+ * Deslocamento horizontal (em px locais antes do `scale`) para centralizar cada
+ * personagem do trio em `x = 540px`.
+ *
+ * Cada slot da bancada ocupa `560 - 66 - 66 = 428px` de pitch horizontal, logo os
+ * centros ficam em `-428` (`intelectual`), `0` (`ira`) e `+428` (`caotico`).
+ */
+export const SPEAKER_CENTER_PAN_X: Record<SpeakerId, number> = {
+  intelectual: 428,
+  ira: 0,
+  caotico: -428,
+};
+
+/**
+ * Calcula zoom e deslocamento horizontal da câmera virtual sobre o trio ancorado.
+ *
+ * Mantém os 3 personagens sempre 100% opacos lado a lado na mesma bancada e
+ * centraliza sempre quem está falando (ou reagindo no cutaway) em `x = 540px`.
+ * Para que o enquadramento seja exato em qualquer zoom, o CSS deve aplicar
+ * `scale(scale) translateX(panX)` nessa ordem com `transformOrigin: "50% 100%"`.
+ *
+ * @param turn Turno atualmente em exibição.
+ * @param currentMs Posição temporal atual em milissegundos.
+ * @returns Par `(scale, panX)` alvo da câmera neste instante.
+ */
+export function computeCameraTransform(
+  turn: TurnProp,
+  currentMs: number,
+): CameraTransform {
+  if (isInReactionCutaway(turn, currentMs) && turn.reactionCutaway !== null) {
+    return {
+      scale: 1.62,
+      panX: SPEAKER_CENTER_PAN_X[turn.reactionCutaway.speaker],
+    };
+  }
+
+  if (turn.cameraShot === "closeup") {
+    return {
+      scale: 1.54,
+      panX: SPEAKER_CENTER_PAN_X[turn.speaker],
+    };
+  }
+
+  if (turn.cameraShot === "split") {
+    return {
+      scale: 1.42,
+      panX: SPEAKER_CENTER_PAN_X[turn.speaker],
+    };
+  }
+
+  return {
+    scale: 1.32,
+    panX: SPEAKER_CENTER_PAN_X[turn.speaker],
+  };
+}
+
+/**
+ * Retorna a posição final da câmera ao término de um turno.
+ *
+ * Usada como ponto de partida da interpolação do próximo turno para eliminar
+ * saltos ("snap-back") para `(1.0, 0)` durante as trocas de fala.
+ *
+ * @param turn Turno imediatamente anterior na timeline.
+ * @returns Par `(scale, panX)` em que a câmera encerrou esse turno.
+ */
+export function computeCameraTransformForTurnEnd(turn: TurnProp): CameraTransform {
+  if (turn.reactionCutaway !== null) {
+    return {
+      scale: 1.62,
+      panX: SPEAKER_CENTER_PAN_X[turn.reactionCutaway.speaker],
+    };
+  }
+  return computeCameraTransform(turn, turn.startMs);
 }

@@ -1,18 +1,21 @@
 /**
- * @file Palco dos personagens 3D reativos (`closeup`, `medium`, `split` e `cutaway`).
+ * @file Palco dos 3 personagens 100% opacos ancorados na bancada com câmera real.
  *
- * Aplica física `spring()` na troca de turnos, bounce vertical proporcional ao
- * envelope RMS, micro escala de piscada e escurecimento do ouvinte em planos divididos.
+ * Mantém o trio sempre junto lado a lado (`intelectual | ira | caotico`) com a base
+ * dos bustos posicionada atrás da bancada frontal (`ShortsEpisode.tsx`). Os planos
+ * `medium`, `split`, `closeup` e `cutaway` são feitos via zoom + pan horizontal
+ * real da câmera — eliminando bustos flutuando e fantasmas translúcidos.
  */
 
 import React from "react";
 import { AbsoluteFill, Img, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { SPEAKER_THEME } from "../theme";
-import { SpeakerId, TurnProp } from "../types";
+import { ALL_SPEAKERS } from "../theme";
+import { CameraTransform, TurnProp } from "../types";
 import {
   buildSpriteAssetPath,
+  computeCameraTransform,
+  computeCameraTransformForTurnEnd,
   isInReactionCutaway,
-  resolveListenerSpeaker,
   resolveMouthState,
 } from "../utils/timeline";
 
@@ -20,122 +23,123 @@ import {
 type CharacterStageProps = {
   /** Turno em exibição no instante atual. */
   activeTurn: TurnProp;
-  /** Persona do turno anterior (priorizada como ouvinte no plano `split`). */
-  previousSpeaker: SpeakerId | null;
+  /** Turno imediatamente anterior para interpolação contínua da câmera. */
+  previousTurn: TurnProp | null;
   /** Relógio absoluto atual da composição em milissegundos. */
   currentMs: number;
 };
 
 /**
- * Renderiza o elenco reativo de acordo com câmera, cutaway e estado bucal.
+ * Renderiza o trio sempre opaco atrás da linha da bancada com zoom/pan contínuo.
  *
- * @param props Estado temporal atual e turno ativo.
+ * @param props Estado temporal atual, turno ativo e turno anterior.
  */
 export const CharacterStage: React.FC<CharacterStageProps> = ({
   activeTurn,
-  previousSpeaker,
+  previousTurn,
   currentMs,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const turnStartFrame = Math.floor((activeTurn.startMs / 1000) * fps);
-  const localFrame = Math.max(0, frame - turnStartFrame);
-  const entranceSpring = spring({
+  const inCutaway =
+    isInReactionCutaway(activeTurn, currentMs) && activeTurn.reactionCutaway !== null;
+  const targetCamera = computeCameraTransform(activeTurn, currentMs);
+
+  let fromCamera: CameraTransform;
+  let transitionStartFrame: number;
+
+  if (inCutaway && activeTurn.reactionCutaway !== null) {
+    const cutawayStartMs = activeTurn.endMs - activeTurn.reactionCutaway.durationMs;
+    transitionStartFrame = Math.floor((cutawayStartMs / 1000) * fps);
+    fromCamera = computeCameraTransform(activeTurn, activeTurn.startMs);
+  } else if (previousTurn !== null) {
+    transitionStartFrame = Math.floor((activeTurn.startMs / 1000) * fps);
+    fromCamera = computeCameraTransformForTurnEnd(previousTurn);
+  } else {
+    transitionStartFrame = Math.floor((activeTurn.startMs / 1000) * fps);
+    fromCamera = { scale: targetCamera.scale - 0.06, panX: targetCamera.panX };
+  }
+
+  const localFrame = Math.max(0, frame - transitionStartFrame);
+  const cameraSpring = spring({
     frame: localFrame,
     fps,
-    config: { damping: 14, stiffness: 180, mass: 0.7 },
+    config: { damping: 18, stiffness: 140, mass: 0.9 },
   });
 
-  if (isInReactionCutaway(activeTurn, currentMs) && activeTurn.reactionCutaway !== null) {
-    const cutaway = activeTurn.reactionCutaway;
-    const cutawayTheme = SPEAKER_THEME[cutaway.speaker];
-    const cutawayPath = buildSpriteAssetPath(cutaway.speaker, cutaway.emotion, "closed");
+  const currentScale = fromCamera.scale + (targetCamera.scale - fromCamera.scale) * cameraSpring;
+  const currentPanX = fromCamera.panX + (targetCamera.panX - fromCamera.panX) * cameraSpring;
 
-    return (
-      <AbsoluteFill
-        style={{ justifyContent: "center", alignItems: "center", paddingBottom: 160 }}
-      >
-        <div
-          style={{
-            transform: `scale(${1.06 + entranceSpring * 0.04})`,
-            filter: `drop-shadow(0 28px 48px ${cutawayTheme.glow})`,
-          }}
-        >
-          <Img
-            src={staticFile(cutawayPath)}
-            style={{ width: 780, height: 780, objectFit: "contain" }}
-          />
-        </div>
-      </AbsoluteFill>
-    );
-  }
-
+  const spotlightSpeaker =
+    inCutaway && activeTurn.reactionCutaway !== null
+      ? activeTurn.reactionCutaway.speaker
+      : activeTurn.speaker;
   const { mouthState, isBlinking } = resolveMouthState(activeTurn, currentMs);
-  const vocalBouncePx = mouthState === "open" ? -10 : mouthState === "half" ? -4 : 0;
-  const blinkScaleY = isBlinking ? 0.985 : 1.0;
-  const speakerTheme = SPEAKER_THEME[activeTurn.speaker];
-  const activeSpritePath = buildSpriteAssetPath(
-    activeTurn.speaker,
-    activeTurn.emotion,
-    mouthState,
-  );
 
-  if (activeTurn.cameraShot === "split") {
-    const listenerSpeaker = resolveListenerSpeaker(activeTurn.speaker, previousSpeaker);
-    const listenerSpritePath = buildSpriteAssetPath(listenerSpeaker, "neutro", "closed");
-
-    return (
-      <AbsoluteFill
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-around",
-          alignItems: "center",
-          paddingLeft: 24,
-          paddingRight: 24,
-          paddingBottom: 140,
-        }}
-      >
-        <div
-          style={{
-            transform:
-              `translateY(${vocalBouncePx}px) scale(${0.96 + entranceSpring * 0.08}) ` +
-              `scaleY(${blinkScaleY})`,
-            filter: `drop-shadow(0 20px 40px ${speakerTheme.glow})`,
-          }}
-        >
-          <Img
-            src={staticFile(activeSpritePath)}
-            style={{ width: 520, height: 520, objectFit: "contain" }}
-          />
-        </div>
-        <div style={{ transform: "scale(0.86)", filter: "brightness(0.55)" }}>
-          <Img
-            src={staticFile(listenerSpritePath)}
-            style={{ width: 480, height: 480, objectFit: "contain" }}
-          />
-        </div>
-      </AbsoluteFill>
-    );
-  }
-
-  const baseScale = activeTurn.cameraShot === "closeup" ? 1.04 : 0.92;
   return (
     <AbsoluteFill
-      style={{ justifyContent: "center", alignItems: "center", paddingBottom: 150 }}
+      style={{
+        justifyContent: "flex-end",
+        alignItems: "center",
+        pointerEvents: "none",
+      }}
     >
       <div
         style={{
-          transform:
-            `translateY(${vocalBouncePx}px) scale(${baseScale + entranceSpring * 0.04}) ` +
-            `scaleY(${blinkScaleY})`,
-          filter: `drop-shadow(0 28px 54px ${speakerTheme.glow})`,
+          position: "absolute",
+          bottom: 455,
+          display: "flex",
+          flexDirection: "row",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          transformOrigin: "50% 100%",
+          transform: `scale(${currentScale}) translateX(${currentPanX}px)`,
         }}
       >
-        <Img
-          src={staticFile(activeSpritePath)}
-          style={{ width: 760, height: 760, objectFit: "contain" }}
-        />
+        {ALL_SPEAKERS.map((speakerId) => {
+          const isSpotlight = speakerId === spotlightSpeaker;
+          const isSpeakingNow = isSpotlight && !inCutaway;
+
+          const spriteEmotion = isSpotlight
+            ? inCutaway && activeTurn.reactionCutaway !== null
+              ? activeTurn.reactionCutaway.emotion
+              : activeTurn.emotion
+            : "neutro";
+          const spriteMouth = isSpeakingNow ? mouthState : "closed";
+          const spritePath = buildSpriteAssetPath(speakerId, spriteEmotion, spriteMouth);
+
+          const vocalBouncePx = isSpeakingNow
+            ? mouthState === "open"
+              ? -7
+              : mouthState === "half"
+                ? -3
+                : 0
+            : 0;
+          const blinkScaleY = isSpeakingNow && isBlinking ? 0.985 : 1.0;
+          const memberScale = isSpotlight ? 1.04 : 0.96;
+
+          return (
+            <div
+              key={speakerId}
+              style={{
+                marginLeft: -66,
+                marginRight: -66,
+                zIndex: isSpotlight ? 5 : 2,
+                transformOrigin: "50% 100%",
+                transform: `translateY(${vocalBouncePx}px) scale(${memberScale}) scaleY(${blinkScaleY})`,
+                filter: isSpotlight
+                  ? "drop-shadow(0 16px 26px rgba(15, 23, 42, 0.22))"
+                  : "brightness(0.86) saturate(0.85)",
+              }}
+            >
+              <Img
+                src={staticFile(spritePath)}
+                style={{ width: 560, height: 560, objectFit: "contain", display: "block" }}
+              />
+            </div>
+          );
+        })}
       </div>
     </AbsoluteFill>
   );

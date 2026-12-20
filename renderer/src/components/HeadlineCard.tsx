@@ -1,90 +1,111 @@
 /**
- * @file Cartão editorial de manchete exibido nos primeiros segundos do Short.
+ * @file Orquestrador temporal do recorte editorial em dois estágios (`Hero` -> `Pinned`).
  *
- * Serve como gancho de retenção visual (`0–3,2s`) combinando selo localizado
- * (`DEBATE DO DIA` ou `HOT TAKE`), barra lateral de destaque e fade-out suave.
+ * Calcula curvas de entrada/saída e marca-texto animado no Remotion, delegando
+ * a marcação visual para `HeroNewsClipping` e `PinnedNewsBanner`.
  */
 
 import React from "react";
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { FONT_STACKS, STAGE_PALETTE, TIMING_CONSTANTS } from "../theme";
+import { TIMING_CONSTANTS } from "../theme";
+import { NewsCardProp } from "../types";
+import { HeroNewsClipping, PinnedNewsBanner } from "./NewsClippingCards";
 
 /** Propriedades esperadas pelo componente `HeadlineCard`. */
 type HeadlineCardProps = {
-  /** Texto da manchete curta gerada pelo roteirista. */
+  /** Manchete curta gerada pelo roteirista para o gancho visual. */
   headline: string;
-  /** Locale do episódio para selecionar o selo editorial adequado. */
+  /** Locale do episódio (`pt-BR` ou `en-US`). */
   locale: string;
+  /** Metadados e imagem `og:image` da notícia original. */
+  newsCard: NewsCardProp | null;
 };
 
 /**
- * Renderiza o cartão de abertura animado durante a janela inicial de gancho.
+ * Alterna entre o print hero (`0–5,2s`) e o banner compacto fixo (`4,8s+`).
  *
- * @param props Manchete editorial e idioma do episódio.
+ * @param props Manchete, idioma e metadados opcionais do portal de origem.
  */
-export const HeadlineCard: React.FC<HeadlineCardProps> = ({ headline, locale }) => {
+export const HeadlineCard: React.FC<HeadlineCardProps> = ({
+  headline,
+  locale,
+  newsCard,
+}) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const visibleUntilFrame = Math.round(TIMING_CONSTANTS.headlineDurationSeconds * fps);
-  if (frame > visibleUntilFrame || !headline.trim()) {
+  const trimmedHeadline = headline.trim();
+  if (!trimmedHeadline) {
     return null;
   }
 
-  const slideInSpring = spring({
+  const fallbackSource = locale.toLowerCase().startsWith("pt") ? "DEBATE DO DIA" : "HOT TAKE";
+  const sourceName = newsCard?.sourceName || fallbackSource;
+  const sourceDomain = newsCard?.sourceDomain || "";
+  const publishedLabel = newsCard?.publishedLabel || "";
+  const previewImageFile = newsCard?.previewImageFile || null;
+  const originalTitle = newsCard?.originalTitle?.trim() || "";
+  const showOriginalTitle =
+    originalTitle.length > 0 &&
+    originalTitle.toLowerCase() !== trimmedHeadline.toLowerCase();
+
+  const heroEndFrame = Math.round(TIMING_CONSTANTS.headlineDurationSeconds * fps);
+  const heroFadeStartFrame = Math.round(TIMING_CONSTANTS.headlineFadeStartSeconds * fps);
+  const pinnedFadeStartFrame = Math.round(4.8 * fps);
+  const pinnedFadeEndFrame = Math.round(5.2 * fps);
+
+  const heroOpacity = interpolate(
     frame,
-    fps,
-    config: { damping: 14, stiffness: 160 },
-  });
-  const fadeOutStartFrame = Math.round(TIMING_CONSTANTS.headlineFadeStartSeconds * fps);
-  const opacity = interpolate(
-    frame,
-    [0, 6, fadeOutStartFrame, visibleUntilFrame],
+    [0, 8, heroFadeStartFrame, heroEndFrame],
     [0, 1, 1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const translateY = interpolate(slideInSpring, [0, 1], [-80, 0]);
-  const badgeLabel = locale === "pt-BR" ? "DEBATE DO DIA" : "HOT TAKE";
+  const heroSlideSpring = spring({
+    frame,
+    fps,
+    config: { damping: 16, stiffness: 140, mass: 0.9 },
+  });
+  const heroTranslateY = interpolate(heroSlideSpring, [0, 1], [-48, 0]);
+  const highlightSpring = spring({
+    frame: Math.max(0, frame - 8),
+    fps,
+    config: { damping: 20, stiffness: 120 },
+  });
+  const highlightPercent = Math.round(highlightSpring * 100);
+
+  const pinnedOpacity = interpolate(
+    frame,
+    [pinnedFadeStartFrame, pinnedFadeEndFrame],
+    [0, 1],
+    { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+  );
 
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: 120,
-        left: 64,
-        right: 64,
-        opacity,
-        transform: `translateY(${translateY}px)`,
-        backgroundColor: STAGE_PALETTE.headlineSurface,
-        borderLeft: `10px solid ${STAGE_PALETTE.headlineBorderAccent}`,
-        borderRadius: 24,
-        padding: "26px 32px",
-        boxShadow: `0 20px 50px ${STAGE_PALETTE.headlineShadow}`,
-      }}
-    >
-      <div
-        style={{
-          fontFamily: FONT_STACKS.primary,
-          fontSize: 24,
-          fontWeight: 800,
-          letterSpacing: 3,
-          color: STAGE_PALETTE.headlineBorderAccent,
-          marginBottom: 10,
-        }}
-      >
-        {badgeLabel}
-      </div>
-      <div
-        style={{
-          fontFamily: FONT_STACKS.primary,
-          fontSize: 44,
-          fontWeight: 900,
-          lineHeight: 1.18,
-          color: STAGE_PALETTE.textPrimary,
-        }}
-      >
-        {headline}
-      </div>
-    </div>
+    <>
+      {frame <= heroEndFrame ? (
+        <HeroNewsClipping
+          sourceName={sourceName}
+          sourceDomain={sourceDomain}
+          publishedLabel={publishedLabel}
+          previewImageFile={previewImageFile}
+          headline={trimmedHeadline}
+          originalTitle={originalTitle}
+          showOriginalTitle={showOriginalTitle}
+          opacity={heroOpacity}
+          translateY={heroTranslateY}
+          highlightPercent={highlightPercent}
+        />
+      ) : null}
+
+      {frame >= pinnedFadeStartFrame ? (
+        <PinnedNewsBanner
+          sourceName={sourceName}
+          publishedLabel={publishedLabel}
+          previewImageFile={previewImageFile}
+          headline={trimmedHeadline}
+          opacity={pinnedOpacity}
+        />
+      ) : null}
+    </>
   );
 };

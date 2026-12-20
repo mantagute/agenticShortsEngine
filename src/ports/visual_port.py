@@ -52,6 +52,12 @@ class RenderEpisodeRequest:
     master_duration_ms: int
     turns: list[VisualTurnInput]
     output_mp4_path: Path
+    news_source_name: str | None = None
+    news_source_domain: str | None = None
+    news_original_title: str | None = None
+    news_published_label: str | None = None
+    news_preview_image_path: Path | None = None
+    speaker_display_names: dict[str, str] | None = None
 
 @dataclass(frozen=True)
 class RenderedVideoResult:

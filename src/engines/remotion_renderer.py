@@ -99,6 +99,16 @@ def build_remotion_props(
         "locale": request.locale,
         "headlineCard": request.headline_card,
         "masterAudioFile": "master.wav",
+        "newsCard": {
+            "sourceName": request.news_source_name or "Portal",
+            "sourceDomain": request.news_source_domain or "news",
+            "originalTitle": request.news_original_title or request.headline_card,
+            "publishedLabel": request.news_published_label or "",
+            "previewImageFile": (
+                "news_preview.jpg" if request.news_preview_image_path is not None else None
+            ),
+        },
+        "speakerDisplayNames": request.speaker_display_names,
         "durationInFrames": duration_in_frames,
         "fps": fps,
         "width": width,
@@ -106,13 +116,15 @@ def build_remotion_props(
         "turns": serialized_turns,
     }
 
+
 def stage_public_assets(
     master_wav_path: Path,
     asset_pack: CharacterAssetPack,
     public_dir: Path,
     allow_placeholders: bool = True,
+    news_preview_image_path: Path | None = None,
 ) -> None:
-    """Copia `master.wav` e o diretório de sprites para o `--public-dir` efêmero."""
+    """Copia `master.wav`, preview de notícia e sprites para `--public-dir`."""
     if allow_placeholders:
         asset_pack.ensure_placeholder_pack()
     else:
@@ -124,6 +136,8 @@ def stage_public_assets(
 
     public_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(master_wav_path, public_dir / "master.wav")
+    if news_preview_image_path is not None and news_preview_image_path.exists():
+        shutil.copy2(news_preview_image_path, public_dir / "news_preview.jpg")
     shutil.copytree(asset_pack.assets_root, public_dir / "sprites", dirs_exist_ok=True)
 
 class RemotionVisualRenderer:
@@ -182,6 +196,7 @@ class RemotionVisualRenderer:
                 asset_pack=self.asset_pack,
                 public_dir=public_dir,
                 allow_placeholders=self.allow_placeholders,
+                news_preview_image_path=request.news_preview_image_path,
             )
             props_file.write_text(
                 json.dumps(props_payload, ensure_ascii=False, indent=2),

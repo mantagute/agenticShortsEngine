@@ -9,6 +9,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.connectors.news_preview_connector import (
+    KNOWN_SITE_NAMES,
+    NewsPreviewConnector,
+    extract_domain_and_site_name,
+    format_published_date,
+)
 from src.controllers.base_controller import BaseController
 from src.dtos.episode_dto import EpisodeDTO
 from src.engines.alignment_engine import compute_timeline_offsets
@@ -33,9 +39,14 @@ from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.provider_repository import ProviderRepository
 from src.repositories.turn_asset_repository import TurnAssetRepository
 from src.schemas.script_schema import EpisodeScriptSchema
-from src.utils.config_loader import CircuitBreakerConfig, load_engine_settings
+from src.utils.config_loader import CircuitBreakerConfig, load_engine_settings, load_personas
 
 RENDERABLE_STATUSES = {EpisodeStatus.AUDIO_READY, EpisodeStatus.VISUALS_READY}
+RERENDERABLE_STATUSES = RENDERABLE_STATUSES | {
+    EpisodeStatus.RENDERED,
+    EpisodeStatus.AWAITING_APPROVAL,
+}
+
 
 class RenderController(BaseController):
     """Orquestra composição visual 9:16 com fallback, FinOps e máquina de estados."""
@@ -45,12 +56,15 @@ class RenderController(BaseController):
         visual_renderers: list[VisualRenderer],
         storage_root: Path = Path("storage"),
         circuit_breaker_config: CircuitBreakerConfig | None = None,
+        news_preview_connector: NewsPreviewConnector | None = None,
     ) -> None:
-        """Injeta cadeia de renderizadores visuais, diretório de mídia e disjuntor."""
+        """Injeta cadeia visual, storage, conector de preview de notícia e disjuntor."""
         super().__init__(__name__)
         self.visual_renderers = visual_renderers
         self.storage_root = storage_root
         self.cb_config = circuit_breaker_config or load_engine_settings().circuit_breaker
+        self.news_preview_connector = news_preview_connector or NewsPreviewConnector()
+        self.personas = load_personas()
         self.episode_repository = EpisodeRepository(self.context)
         self.turn_asset_repository = TurnAssetRepository(self.context)
         self.provider_repository = ProviderRepository(self.context)
@@ -59,6 +73,7 @@ class RenderController(BaseController):
         self,
         episode_key: str,
         submit_for_approval: bool = True,
+        allow_rerender: bool = False,
     ) -> dict[str, Any]:
         """Renderiza `final.mp4` para um episódio `AUDIO_READY` e atualiza o banco."""
         episode = self.episode_repository.get_by_key(episode_key)
@@ -67,7 +82,8 @@ class RenderController(BaseController):
                 description=f"Episode '{episode_key}' was not found.",
                 translation=f"O episódio '{episode_key}' não foi encontrado.",
             )
-        if episode.status.enumerator not in RENDERABLE_STATUSES:
+        allowed_statuses = RERENDERABLE_STATUSES if allow_rerender else RENDERABLE_STATUSES
+        if episode.status.enumerator not in allowed_statuses:
             raise InvalidEpisodeTransition(
                 description=(
                     f"Visual render requires AUDIO_READY; got '{episode.status.enumerator}'."
@@ -123,7 +139,7 @@ class RenderController(BaseController):
         return response_payload
 
     def _build_render_request(self, episode: Episode) -> RenderEpisodeRequest:
-        """Carrega roteiro, assets de turno e master WAV montando `RenderEpisodeRequest`."""
+        """Orquestra carregamento de turnos, notícia e elenco do episódio."""
         script = EpisodeScriptSchema.model_validate(episode.script_json)
         episode_dir = self.storage_root / "episodes" / episode.episode_key
         master_wav_path = episode_dir / "master.wav"
@@ -136,6 +152,36 @@ class RenderController(BaseController):
                 translation="O arquivo master.wav não foi encontrado para este episódio.",
             )
 
+        visual_turns = self._load_visual_turns(episode, script)
+        master_duration_ms = AudioTurnEngine.measure_wav_duration_ms(master_wav_path)
+        headline_text = episode.headline_card or script.headline_card
+        source_name, source_domain, original_title, published_label, preview_path = (
+            self._resolve_news_card(episode=episode, episode_dir=episode_dir)
+        )
+
+        return RenderEpisodeRequest(
+            episode_key=episode.episode_key,
+            locale=episode.locale,
+            headline_card=headline_text,
+            master_wav_path=master_wav_path,
+            subtitles_ass_path=subtitles_ass_path,
+            master_duration_ms=master_duration_ms,
+            turns=visual_turns,
+            output_mp4_path=output_mp4_path,
+            news_source_name=source_name,
+            news_source_domain=source_domain,
+            news_original_title=original_title,
+            news_published_label=published_label,
+            news_preview_image_path=preview_path,
+            speaker_display_names=self._resolve_speaker_display_names(episode.locale),
+        )
+
+    def _load_visual_turns(
+        self,
+        episode: Episode,
+        script: EpisodeScriptSchema,
+    ) -> list[VisualTurnInput]:
+        """Reconstrói os turnos visuais na timeline absoluta a partir do banco."""
         assets = self.turn_asset_repository.list_by_episode(episode.id)
         assets_by_index = {asset.turn_index: asset for asset in assets}
         if len(assets_by_index) < len(script.turns):
@@ -194,18 +240,50 @@ class RenderController(BaseController):
                     words=words,
                 )
             )
+        return visual_turns
 
-        master_duration_ms = AudioTurnEngine.measure_wav_duration_ms(master_wav_path)
-        return RenderEpisodeRequest(
-            episode_key=episode.episode_key,
-            locale=episode.locale,
-            headline_card=episode.headline_card or script.headline_card,
-            master_wav_path=master_wav_path,
-            subtitles_ass_path=subtitles_ass_path,
-            master_duration_ms=master_duration_ms,
-            turns=visual_turns,
-            output_mp4_path=output_mp4_path,
+    def _resolve_news_card(
+        self,
+        episode: Episode,
+        episode_dir: Path,
+    ) -> tuple[str, str, str | None, str, Path | None]:
+        """Extrai metadados e baixa/cacheia `og:image` da matéria original do episódio."""
+        topic = episode.topic
+        primary_url = topic.source_urls[0] if (topic and topic.source_urls) else None
+        source_domain, fallback_site_name = extract_domain_and_site_name(primary_url)
+        published_label = format_published_date(topic.published_at, episode.locale) if topic else ""
+        original_title = topic.title if topic else None
+        news_preview_image_path, og_site_name = (
+            self.news_preview_connector.fetch_news_preview_image(
+                primary_url,
+                episode_dir / "news_preview.jpg",
+            )
         )
+        source_name = (
+            fallback_site_name
+            if source_domain in KNOWN_SITE_NAMES
+            else (og_site_name or fallback_site_name)
+        )
+        return (
+            source_name,
+            source_domain,
+            original_title,
+            published_label,
+            news_preview_image_path,
+        )
+
+    def _resolve_speaker_display_names(self, locale: str) -> dict[str, str]:
+        """Obtém nomes de exibição do elenco direto de `config/personas/*.yaml`."""
+        display_names: dict[str, str] = {}
+        for persona_id, persona in self.personas.items():
+            if locale in persona.locales:
+                name = persona.locales[locale].display_name  # type: ignore[index]
+            elif "pt-BR" in persona.locales:
+                name = persona.locales["pt-BR"].display_name
+            else:
+                name = persona_id
+            display_names[persona_id] = name.upper()
+        return display_names
 
     def _execute_render_with_fallback(
         self,

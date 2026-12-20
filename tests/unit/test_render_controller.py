@@ -38,6 +38,18 @@ def _write_short_wav(wav_path: Path, duration_ms: int = 500, sample_rate: int = 
         wav_file.writeframes(bytes(raw_bytes))
 
 
+class _OfflineNewsPreviewConnector:
+    """Stub offline para impedir requisições HTTP em testes de integração local."""
+
+    def fetch_news_preview_image(
+        self,
+        source_url: str | None,
+        cache_path: Path,
+    ) -> tuple[Path | None, str | None]:
+        del source_url, cache_path
+        return (None, None)
+
+
 class _FailingVisualRenderer:
     """Simula falha do motor primário para provar fallback por episódio inteiro."""
 
@@ -150,6 +162,7 @@ def test_render_controller_falls_back_and_transitions_to_awaiting_approval(
         controller = RenderController(
             visual_renderers=[primary_renderer, fallback_renderer],
             storage_root=tmp_path,
+            news_preview_connector=_OfflineNewsPreviewConnector(),
         )
         result = controller.render_episode(episode_key)
 
@@ -175,6 +188,7 @@ def test_render_controller_rejects_episode_not_in_audio_ready(tmp_path: Path) ->
         controller = RenderController(
             visual_renderers=[_HealthyVisualRenderer("healthy_visual")],
             storage_root=tmp_path,
+            news_preview_connector=_OfflineNewsPreviewConnector(),
         )
         with pytest.raises(InvalidEpisodeTransition):
             controller.render_episode(episode_key)

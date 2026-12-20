@@ -11,7 +11,7 @@ import { BackgroundStage } from "./components/BackgroundStage";
 import { CharacterStage } from "./components/CharacterStage";
 import { HeadlineCard } from "./components/HeadlineCard";
 import { KaraokeSubtitles } from "./components/KaraokeSubtitles";
-import { STAGE_PALETTE } from "./theme";
+import { SPEAKER_THEME, STAGE_PALETTE } from "./theme";
 import { RenderEpisodeProps } from "./types";
 import { computeImpactShakeOffset, resolveActiveTurn } from "./utils/timeline";
 
@@ -31,6 +31,7 @@ export const ShortsEpisode: React.FC<RenderEpisodeProps> = (props) => {
   }
 
   const { offsetX, offsetY } = computeImpactShakeOffset(activeTurn, currentMs, frame);
+  const activeAccent = SPEAKER_THEME[activeTurn.speaker].accent;
 
   return (
     <AbsoluteFill style={{ transform: `translate(${offsetX}px, ${offsetY}px)` }}>
@@ -38,14 +39,45 @@ export const ShortsEpisode: React.FC<RenderEpisodeProps> = (props) => {
         <Audio src={staticFile(props.masterAudioFile)} />
       ) : null}
 
-      <BackgroundStage activeSpeaker={activeTurn.speaker} />
-      <CharacterStage
+      <div style={{ position: "absolute", inset: 0, zIndex: 1 }}>
+        <BackgroundStage activeSpeaker={activeTurn.speaker} />
+      </div>
+
+      <div style={{ position: "absolute", inset: 0, zIndex: 5 }}>
+        <CharacterStage
+          activeTurn={activeTurn}
+          previousTurn={previousTurn}
+          currentMs={currentMs}
+        />
+      </div>
+
+      {/* Bancada frontal em zIndex superior cobrindo a base reta dos bustos */}
+      <div
+        style={{
+          position: "absolute",
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: 495,
+          zIndex: 10,
+          background:
+            "linear-gradient(to bottom, rgba(16, 13, 18, 0.96) 0%, rgba(8, 8, 12, 1.0) 100%)",
+          borderTop: `3px solid ${activeAccent}`,
+          boxShadow: "0 -14px 36px rgba(15, 23, 42, 0.22)",
+        }}
+      />
+
+      <KaraokeSubtitles
         activeTurn={activeTurn}
-        previousSpeaker={previousTurn ? previousTurn.speaker : null}
+        locale={props.locale}
+        speakerDisplayNames={props.speakerDisplayNames}
         currentMs={currentMs}
       />
-      <HeadlineCard headline={props.headlineCard} locale={props.locale} />
-      <KaraokeSubtitles activeTurn={activeTurn} currentMs={currentMs} />
+      <HeadlineCard
+        headline={props.headlineCard}
+        locale={props.locale}
+        newsCard={props.newsCard}
+      />
     </AbsoluteFill>
   );
 };

@@ -5,7 +5,7 @@
  * único de manutenção quando o visual do canal evoluir.
  */
 
-import { SpeakerId, SpeakerVisualTheme } from "./types";
+import { SpeakerBadgeIdentity, SpeakerId, SpeakerVisualTheme } from "./types";
 
 /** Ordem canônica do elenco usada como fallback ao escolher ouvinte em planos divididos. */
 export const ALL_SPEAKERS: readonly SpeakerId[] = ["intelectual", "ira", "caotico"];
@@ -40,31 +40,64 @@ export const FONT_STACKS = {
 
 /** Constantes de temporização visual sincronizadas com o fluxo de retenção em Shorts. */
 export const TIMING_CONSTANTS = {
-  /** Duração total de exibição do cartão de manchete no início do vídeo (`0–3,2s`). */
-  headlineDurationSeconds: 3.2,
-  /** Instante em que o fade-out suave do cartão de manchete inicia (`2,6s`). */
-  headlineFadeStartSeconds: 2.6,
+  /** Duração total de exibição do recorte de notícia hero (`0–5,2s`). */
+  headlineDurationSeconds: 5.2,
+  /** Instante em que o fade-out suave do recorte de notícia inicia (`4,6s`). */
+  headlineFadeStartSeconds: 4.6,
   /** Duração do micro tremor de câmera em turnos com SFX de impacto (`240ms`). */
   impactShakeDurationMs: 240,
   /** Quantidade máxima de palavras exibidas simultaneamente por bloco karaokê. */
   wordsPerSubtitleChunk: 3,
 } as const;
 
-/** Identidade visual por persona (cor de destaque, halo e crachá da legenda). */
+/** Nomes e apelidos satíricos localizados por idioma para o crachá do elenco. */
+export const SPEAKER_CAST_BY_LOCALE: Record<
+  "pt-BR" | "en-US",
+  Record<SpeakerId, SpeakerBadgeIdentity>
+> = {
+  "pt-BR": {
+    intelectual: { name: "ENZO", nickname: "CEO DE MEI" },
+    ira: { name: "SOL", nickname: "ELU/DELU" },
+    caotico: { name: "CARLÃO", nickname: "CLT" },
+  },
+  "en-US": {
+    intelectual: { name: "BRAD", nickname: "FOUNDER" },
+    ira: { name: "RIVER", nickname: "THEY/THEM" },
+    caotico: { name: "STEVE", nickname: "9-TO-5" },
+  },
+};
+
+/**
+ * Resolve nome e apelido localizados do elenco.
+ *
+ * O crachá da legenda exibe apenas `name` (`ENZO`, `SOL`, `CARLÃO` / `BRAD`,
+ * `RIVER`, `STEVE`), enquanto os apelidos satíricos surgem organicamente nas
+ * provocações entre os personagens durante o diálogo.
+ *
+ * @param speaker Identificador interno estável da persona.
+ * @param locale Idioma do episódio (`pt-BR` ou `en-US`).
+ * @returns Par `{ name, nickname }` correspondente ao idioma.
+ */
+export function resolveSpeakerBadge(
+  speaker: SpeakerId,
+  locale: string,
+): SpeakerBadgeIdentity {
+  const targetLocale = locale.toLowerCase().startsWith("pt") ? "pt-BR" : "en-US";
+  return SPEAKER_CAST_BY_LOCALE[targetLocale][speaker];
+}
+
+/** Identidade cromática por persona (cor de destaque e halo). */
 export const SPEAKER_THEME: Record<SpeakerId, SpeakerVisualTheme> = {
   intelectual: {
     accent: "#F5C542",
     glow: "rgba(245, 197, 66, 0.30)",
-    label: "INTELECTUAL",
   },
   ira: {
     accent: "#FF4D4F",
     glow: "rgba(255, 77, 79, 0.34)",
-    label: "IRA",
   },
   caotico: {
     accent: "#55EFC4",
     glow: "rgba(85, 239, 196, 0.30)",
-    label: "CAÓTICO",
   },
 };

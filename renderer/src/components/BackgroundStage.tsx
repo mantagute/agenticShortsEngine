@@ -1,68 +1,68 @@
 /**
- * @file Palco visual animado de fundo e barra de progresso superior.
+ * @file Palco visual editorial claro (ciclorama pérola + grade pontilhada).
  *
- * Aplica movimento Ken Burns contínuo, halo radial colorido na identidade da
- * persona ativa, grade discreta de estúdio e vinheta nas bordas do quadro 9:16.
+ * Fornece fundo limpo de estúdio com iluminação sutil na cor da persona ativa,
+ * sombra suave de chão acima da bancada e barra superior de retenção.
  */
 
 import React from "react";
-import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { SPEAKER_THEME, STAGE_PALETTE } from "../theme";
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { SPEAKER_THEME } from "../theme";
 import { SpeakerId } from "../types";
 
 /** Propriedades esperadas pelo componente `BackgroundStage`. */
 type BackgroundStageProps = {
-  /** Persona falando no frame atual para tingir o halo luminoso e a barra de topo. */
+  /** Persona falando no frame atual para tingir o halo sutil e a barra de topo. */
   activeSpeaker: SpeakerId;
 };
 
 /**
- * Renderiza o cenário de fundo dinâmico e a barra de retenção no topo do vídeo.
+ * Renderiza o ciclorama editorial claro, grade arquitetônica e barra de progresso.
  *
- * @param props Propriedades contendo a persona ativa no momento atual.
+ * @param props Identificador da persona em destaque no frame atual.
  */
 export const BackgroundStage: React.FC<BackgroundStageProps> = ({ activeSpeaker }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const activeTheme = SPEAKER_THEME[activeSpeaker];
 
-  const kenBurnsScale = interpolate(frame, [0, durationInFrames], [1.0, 1.07], {
-    extrapolateRight: "clamp",
-  });
   const progressPercent = Math.min(
     100,
     (frame / Math.max(1, durationInFrames)) * 100,
   );
 
   return (
-    <AbsoluteFill
-      style={{ backgroundColor: STAGE_PALETTE.backdropBase, overflow: "hidden" }}
-    >
-      {/* Fundo estúdio com gradiente + halo na cor da persona ativa */}
+    <AbsoluteFill style={{ backgroundColor: "#F4F5F8", overflow: "hidden" }}>
       <AbsoluteFill
         style={{
-          transform: `scale(${kenBurnsScale})`,
           background:
-            `radial-gradient(circle at 50% 42%, ${activeTheme.glow} 0%, ` +
-            `${STAGE_PALETTE.stageMidGradient} 48%, ${STAGE_PALETTE.stageOuterGradient} 100%)`,
+            "radial-gradient(circle at 50% 34%, #FFFFFF 0%, #F4F5F8 58%, #E4E8F0 100%)",
         }}
       />
-
-      {/* Grade sutil de estúdio ao fundo para profundidade */}
       <AbsoluteFill
         style={{
-          opacity: 0.08,
           backgroundImage:
-            "linear-gradient(to right, #ffffff 1px, transparent 1px), " +
-            "linear-gradient(to bottom, #ffffff 1px, transparent 1px)",
-          backgroundSize: "72px 72px",
+            "radial-gradient(rgba(15, 23, 42, 0.085) 1.5px, transparent 1.5px)",
+          backgroundSize: "28px 28px",
+        }}
+      />
+      <div
+        style={{
+          position: "absolute",
+          bottom: 495,
+          left: 0,
+          right: 0,
+          height: 70,
+          background:
+            "linear-gradient(to top, rgba(15, 23, 42, 0.07), transparent)",
         }}
       />
 
-      {/* Vinheta cinematográfica nas bordas */}
+      {/* Halo sutil na cor da persona ativa */}
       <AbsoluteFill
         style={{
-          background: `radial-gradient(ellipse at center, transparent 52%, ${STAGE_PALETTE.vignetteShadow} 100%)`,
+          background: `radial-gradient(circle at 50% 44%, ${activeTheme.glow} 0%, transparent 56%)`,
+          opacity: 0.16,
         }}
       />
 

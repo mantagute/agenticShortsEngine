@@ -16,6 +16,18 @@ const DEFAULT_PREVIEW_PROPS: RenderEpisodeProps = {
   locale: "pt-BR",
   headlineCard: "Vikings de IA e o Pânico do Boleto",
   masterAudioFile: "",
+  newsCard: {
+    sourceName: "TechCrunch",
+    sourceDomain: "techcrunch.com",
+    originalTitle: "There's more to the AI viking slop circulating the internet",
+    publishedLabel: "13 dez 2026",
+    previewImageFile: null,
+  },
+  speakerDisplayNames: {
+    intelectual: "ENZO",
+    ira: "SOL",
+    caotico: "CARLÃO",
+  },
   durationInFrames: 150,
   fps: COMPOSITION_DEFAULTS.fps,
   width: COMPOSITION_DEFAULTS.width,

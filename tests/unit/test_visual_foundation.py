@@ -5,7 +5,10 @@ import struct
 import wave
 from pathlib import Path
 
+from PIL import Image
+
 from src.engines.asset_pack import CharacterAssetPack
+from src.engines.chroma_key import remove_green_screen_to_rgba
 from src.engines.rms_envelope import extract_mouth_keyframes
 
 
@@ -61,3 +64,18 @@ def test_asset_pack_generates_all_45_sprites_and_is_idempotent(tmp_path: Path) -
     assert created_second == 0
     assert pack.find_missing_sprites() == []
     assert pack.sprite_path("ira", "indignado", "open").exists()
+
+
+def test_remove_green_screen_to_rgba_clears_background_and_preserves_subject() -> None:
+    """Garante canto verde transparente (`alpha=0`) e sujeito opaco (`alpha=255`)."""
+    synthetic = Image.new("RGB", (200, 200), (16, 226, 12))
+    for y_pos in range(60, 140):
+        for x_pos in range(60, 140):
+            synthetic.putpixel((x_pos, y_pos), (210, 165, 138))
+
+    result = remove_green_screen_to_rgba(synthetic, target_size=(100, 100))
+
+    assert result.mode == "RGBA"
+    assert result.size == (100, 100)
+    assert result.getpixel((5, 5))[3] == 0
+    assert result.getpixel((50, 50))[3] == 255

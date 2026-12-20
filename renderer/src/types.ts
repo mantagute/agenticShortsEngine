@@ -80,6 +80,20 @@ export type TurnProp = {
   words: AlignedWordProp[];
 };
 
+/** Dados do recorte editorial de notícia real exibido no topo da composição. */
+export type NewsCardProp = {
+  /** Nome legível do veículo (ex.: `TechCrunch`, `G1`, `Kidscreen`). */
+  sourceName: string;
+  /** Domínio normalizado exibido no cabeçalho do recorte. */
+  sourceDomain: string;
+  /** Manchete original da matéria para ancoragem factual. */
+  originalTitle: string;
+  /** Data de publicação já localizada para o idioma do episódio. */
+  publishedLabel: string;
+  /** Caminho relativo em `public/` para a imagem `og:image`, se disponível. */
+  previewImageFile: string | null;
+};
+
 /**
  * Payload raiz recebido pelo Remotion via `--props` (`render_props.json`).
  *
@@ -95,6 +109,10 @@ export type RenderEpisodeProps = {
   headlineCard: string;
   /** Caminho relativo em `public/` para a trilha masterizada (`-14 LUFS`). */
   masterAudioFile: string;
+  /** Metadados do recorte jornalístico real exibido no gancho inicial. */
+  newsCard: NewsCardProp | null;
+  /** Nomes de exibição do elenco vindos de `config/personas/*.yaml`. */
+  speakerDisplayNames: Record<SpeakerId, string> | null;
   /** Quantidade total de frames calculada a partir de `masterDurationMs` e `fps`. */
   durationInFrames: number;
   /** Taxa de quadros da composição (`30` fps padrão). */
@@ -107,14 +125,20 @@ export type RenderEpisodeProps = {
   turns: TurnProp[];
 };
 
+/** Identidade localizada (nome e apelido de bio) exibida no crachá da legenda. */
+export type SpeakerBadgeIdentity = {
+  /** Nome próprio de cena da persona no idioma do episódio. */
+  name: string;
+  /** Apelido/estereótipo curto exibido ao lado do nome. */
+  nickname: string;
+};
+
 /** Tokens visuais associados a uma persona no palco e nas legendas. */
 export type SpeakerVisualTheme = {
   /** Cor primária de destaque, barra de progresso e palavra ativa. */
   accent: string;
   /** Cor de brilho/halo projetado no fundo e ao redor do sprite. */
   glow: string;
-  /** Rótulo exibido acima da legenda karaokê. */
-  label: string;
 };
 
 /** Resultado da resolução do turno ativo para um instante `currentMs`. */
@@ -139,4 +163,12 @@ export type ScreenShakeOffset = {
   offsetX: number;
   /** Deslocamento vertical em pixels. */
   offsetY: number;
+};
+
+/** Transformação de câmera (zoom + pan horizontal) aplicada ao palco do trio. */
+export type CameraTransform = {
+  /** Fator de zoom sobre o grupo dos 3 personagens (`1.0` aberto a `1.50` cutaway). */
+  scale: number;
+  /** Deslocamento horizontal em pixels para enquadrar o falante ou par ativo. */
+  panX: number;
 };
