@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from src.database import Context
 from src.models.episode import Episode, EpisodeReview, EpisodeStatusEvent
@@ -173,3 +173,31 @@ class EpisodeRepository:
         episode.lease_until = current_utc + timedelta(minutes=lease_minutes)
         self.session.flush()
         return episode
+
+    def count_created_since(self, locale: str, since_utc: datetime) -> int:
+        """Conta quantos episódios de `locale` foram criados desde `since_utc`."""
+        statement = select(func.count(Episode.id)).where(
+            Episode.locale == locale,
+            Episode.created_at >= since_utc,
+        )
+        return int(self.session.execute(statement).scalar_one())
+
+    def list_finalized_older_than(
+        self,
+        cutoff_utc: datetime,
+        limit: int = 50,
+    ) -> list[Episode]:
+        """Lista episódios em estado final (`PUBLISHED`/`REJECTED`) anteriores a `cutoff_utc`."""
+        statement = (
+            select(Episode)
+            .join(Episode.status)
+            .where(
+                EpisodeStatus.enumerator.in_(
+                    (EpisodeStatus.PUBLISHED, EpisodeStatus.REJECTED)
+                ),
+                Episode.updated_at < cutoff_utc,
+            )
+            .order_by(Episode.updated_at.asc())
+            .limit(limit)
+        )
+        return list(self.session.execute(statement).scalars().all())
