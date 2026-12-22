@@ -35,7 +35,18 @@ class MemoryRepository:
         catchphrases_used: list[str],
         callback_ref: str | None = None,
     ) -> EpisodeMemory:
-        """Persiste na sessão a memória consolidada de um episódio roteirizado."""
+        """Persiste (upsert idempotente) a memória consolidada de um episódio roteirizado."""
+        existing = self.session.execute(
+            select(EpisodeMemory).where(EpisodeMemory.episode_id == episode_id)
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing.locale = locale
+            existing.hook_text = hook_text
+            existing.catchphrases_used = catchphrases_used
+            existing.callback_ref = callback_ref
+            self.session.flush()
+            return existing
+
         memory = EpisodeMemory(
             memory_key=str(uuid4()),
             episode_id=episode_id,
