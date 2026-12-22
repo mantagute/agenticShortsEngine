@@ -5,6 +5,7 @@ Enjaula a saída probabilística do LLM garantindo ritmo de retenção (6–10 t
 emoções válidas para o Asset Pack 3D e ausência de clichês proibidos.
 """
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -18,6 +19,7 @@ MIN_TOTAL_WORDS = 120
 MAX_TOTAL_WORDS = 160
 MAX_WORDS_PER_TURN = 22
 MIN_ACTIVE_INTERRUPTIONS = 2
+MAX_ROAST_NICKNAMES_PER_EPISODE = 2
 OPENING_PROFANITY_BLACKLIST = (
     "caralho",
     "porra",
@@ -29,6 +31,15 @@ OPENING_PROFANITY_BLACKLIST = (
     "shit",
     "bitch",
 )
+
+def _contains_phrase(text_lower: str, phrase: str) -> bool:
+    """Verifica ocorrência da frase respeitando fronteiras de palavra."""
+    cleaned = phrase.strip().lower()
+    if not cleaned:
+        return False
+    pattern = rf"(?<!\w){re.escape(cleaned)}(?!\w)"
+    return re.search(pattern, text_lower) is not None
+
 
 class ReactionCutawaySchema(BaseModel):
     """Corte silencioso de reação (0,4s–1,2s) para quebrar monotonia visual."""
@@ -146,3 +157,63 @@ class EpisodeScriptSchema(BaseModel):
         """Detecta palavrões pesados nos 2 primeiros turnos (janela Ad-Friendly)."""
         opening_text = " ".join(turn.text.lower() for turn in self.turns[:2])
         return [word for word in OPENING_PROFANITY_BLACKLIST if word in opening_text]
+
+    def find_self_reference_violations(
+        self,
+        display_names_by_speaker: dict[str, str],
+        roast_nicknames_by_speaker: dict[str, list[str]],
+    ) -> list[str]:
+        """Detecta quando um personagem usa o próprio nome ou o próprio estereótipo."""
+        violations: list[str] = []
+        for turn in self.turns:
+            text_lower = turn.text.lower()
+            for nickname in roast_nicknames_by_speaker.get(turn.speaker, []):
+                if _contains_phrase(text_lower, nickname):
+                    violations.append(
+                        f"Turn {turn.index}: speaker '{turn.speaker}' used their OWN "
+                        f"roast nickname '{nickname}'. Characters must NEVER call "
+                        "themselves by their own stereotype — only OTHER speakers may "
+                        "tease them with it."
+                    )
+
+            own_name = display_names_by_speaker.get(turn.speaker, "")
+            if own_name and _contains_phrase(text_lower, own_name):
+                violations.append(
+                    f"Turn {turn.index}: speaker '{turn.speaker}' said their OWN "
+                    f"display_name '{own_name}'. Address OTHER speakers by name instead."
+                )
+
+        return violations
+
+    def find_excessive_roasts(
+        self,
+        roast_nicknames_by_speaker: dict[str, list[str]],
+        max_total_roasts: int = MAX_ROAST_NICKNAMES_PER_EPISODE,
+    ) -> list[str]:
+        """Impede que o episódio vire troca repetitiva de ofensas entre o elenco."""
+        matched: list[str] = []
+        for turn in self.turns:
+            text_lower = turn.text.lower()
+            seen_in_turn: set[str] = set()
+            for target_speaker, nicknames in roast_nicknames_by_speaker.items():
+                if target_speaker == turn.speaker:
+                    continue
+                for nickname in nicknames:
+                    nick_key = nickname.strip().lower()
+                    if nick_key in seen_in_turn:
+                        continue
+                    if _contains_phrase(text_lower, nickname):
+                        seen_in_turn.add(nick_key)
+                        matched.append(
+                            f"turn {turn.index} ({turn.speaker}->{target_speaker}: '{nickname}')"
+                        )
+
+        if len(matched) > max_total_roasts:
+            return [
+                f"Too many roast nicknames ({len(matched)} > max {max_total_roasts}): "
+                f"{', '.join(matched)}. Keep banter substantive and reserve at most "
+                f"1-{max_total_roasts} teasing nicknames for a mid-debate pivot hook "
+                "or the final punchline."
+            ]
+
+        return []

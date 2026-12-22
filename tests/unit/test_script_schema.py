@@ -136,3 +136,118 @@ def test_forbidden_cliche_detection() -> None:
 
     found = script.find_forbidden_cliches(["No final das contas", "Fica a reflexao"])
     assert found == ["No final das contas"]
+
+
+def test_self_reference_and_self_roast_violations_are_detected() -> None:
+    """Bloqueia personagem falando o próprio nome ou o próprio estereótipo."""
+    pt_names = {"intelectual": "Enzo", "ira": "Sol", "caotico": "Carlão"}
+    pt_roasts = {
+        "intelectual": ["CEO de MEI", "playboy de colete"],
+        "ira": ["militante de ecobag", "colunista de sarau"],
+        "caotico": ["afegão médio", "CLT cansado"],
+    }
+
+    bad_turns = _build_valid_turns()
+    bad_turns[0]["text"] = (
+        "Eu como Enzo e verdadeiro CEO de MEI vejo a automacao corporativa "
+        "apenas otimizando entregas medianas no mercado atual."
+    )
+    bad_script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Empresa corta vagas junior por causa de IA",
+            "bgm_mood": "tense_comedic",
+            "turns": bad_turns,
+        }
+    )
+    violations = bad_script.find_self_reference_violations(pt_names, pt_roasts)
+    assert len(violations) == 2
+    assert any("CEO de MEI" in err for err in violations)
+    assert any("Enzo" in err for err in violations)
+
+    en_names = {"intelectual": "Brad", "ira": "River", "caotico": "Steve"}
+    en_roasts = {
+        "intelectual": ["trust-fund founder", "Patagonia vest bro"],
+        "ira": ["tote-bag activist", "Brooklyn essay bro"],
+        "caotico": ["average Joe", "9-to-5 NPC"],
+    }
+    bad_en_turns = _build_valid_turns()
+    bad_en_turns[0]["text"] = (
+        "Speaking as Brad, a classic trust-fund founder, I think automation simply "
+        "optimizes mediocre output across the market today."
+    )
+    bad_en_script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Startup cuts junior jobs for AI agents",
+            "bgm_mood": "tense_comedic",
+            "turns": bad_en_turns,
+        }
+    )
+    en_violations = bad_en_script.find_self_reference_violations(en_names, en_roasts)
+    assert len(en_violations) == 2
+    assert any("trust-fund founder" in err for err in en_violations)
+    assert any("Brad" in err for err in en_violations)
+
+    good_turns = _build_valid_turns()
+    good_turns[1]["text"] = (
+        "Calma Enzo, facil falar isso CEO de MEI quando voce nunca pagou "
+        "aluguel atrasado depois de corte surpresa."
+    )
+    good_script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Empresa corta vagas junior por causa de IA",
+            "bgm_mood": "tense_comedic",
+            "turns": good_turns,
+        }
+    )
+    assert good_script.find_self_reference_violations(pt_names, pt_roasts) == []
+
+
+def test_excessive_roast_nicknames_are_rejected() -> None:
+    """Permite até 2 apelidos estratégicos e bloqueia 3+ no mesmo episódio."""
+    roasts = {
+        "intelectual": ["CEO de MEI", "playboy de colete"],
+        "ira": ["militante de ecobag", "colunista de sarau"],
+        "caotico": ["afegão médio", "CLT cansado"],
+    }
+
+    within_budget_turns = _build_valid_turns()
+    within_budget_turns[1]["text"] = (
+        "Olha aqui CEO de MEI voce nunca pagou aluguel atrasado depois de "
+        "levar corte surpresa numa reuniao curta."
+    )
+    within_budget_turns[4]["text"] = (
+        "Enquanto o CLT cansado divide batata murcha voce pagou trinta reais "
+        "num copo de agua morna com espuma."
+    )
+    within_budget_script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Empresa corta vagas junior por causa de IA",
+            "bgm_mood": "tense_comedic",
+            "turns": within_budget_turns,
+        }
+    )
+    assert within_budget_script.find_excessive_roasts(roasts) == []
+
+    excessive_turns = _build_valid_turns()
+    excessive_turns[1]["text"] = (
+        "Olha aqui CEO de MEI voce nunca pagou aluguel atrasado depois de "
+        "levar corte surpresa numa reuniao curta."
+    )
+    excessive_turns[3]["text"] = (
+        "Tipica fala de militante de ecobag quem domina prompt e cafe "
+        "superfaturado sempre escala margem acima da media."
+    )
+    excessive_turns[4]["text"] = (
+        "Enquanto o CLT cansado divide batata murcha voce pagou trinta reais "
+        "num copo de agua morna com espuma."
+    )
+    excessive_script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Empresa corta vagas junior por causa de IA",
+            "bgm_mood": "tense_comedic",
+            "turns": excessive_turns,
+        }
+    )
+    roast_errors = excessive_script.find_excessive_roasts(roasts)
+    assert len(roast_errors) == 1
+    assert "3 > max 2" in roast_errors[0]

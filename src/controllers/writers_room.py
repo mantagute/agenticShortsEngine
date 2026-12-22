@@ -26,7 +26,7 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v2"
+PROMPT_VERSION = "writers_room_v3"
 MAX_VALIDATION_RETRIES = 3
 
 class WritersRoomController(BaseController):
@@ -111,17 +111,29 @@ class WritersRoomController(BaseController):
             for mem in recent_memories
         ]
         cast_profiles = {}
+        addressing_guide = {}
         for persona_id, persona in self.personas.items():
             loc = persona.locales[episode.locale]  # type: ignore[index]
             cast_profiles[persona_id] = {
                 "display_name": loc.display_name,
-                "roast_nicknames_used_by_others": loc.roast_nicknames,
                 "archetype": loc.archetype,
                 "tone_notes": loc.tone_notes,
                 "camaraderie_chassis": persona.camaraderie_chassis,
                 "intellectual_lens": persona.intellectual_lens,
                 "dominant_flaw": persona.dominant_flaw,
                 "allowed_emotions": persona.allowed_emotions,
+            }
+            addressing_guide[persona_id] = {
+                "you_are": loc.display_name,
+                "NEVER_call_yourself": [loc.display_name, *loc.roast_nicknames],
+                "how_to_address_others": {
+                    other_id: {
+                        "friendly_name": other.locales[episode.locale].display_name,  # type: ignore[index]
+                        "optional_teasing_nicknames": other.locales[episode.locale].roast_nicknames,  # type: ignore[index]
+                    }
+                    for other_id, other in self.personas.items()
+                    if other_id != persona_id
+                },
             }
 
         payload = {
@@ -135,17 +147,32 @@ class WritersRoomController(BaseController):
                 "verified_facts": episode.topic.verified_facts,
             },
             "cast": cast_profiles,
+            "addressing_and_teasing_guide": addressing_guide,
             "episodic_memory_do_not_repeat": do_not_repeat,
         }
         return json.dumps(payload, ensure_ascii=False)
 
     def _run_beat_sheet_step(self, episode: Episode, context_block: str) -> LLMResponse:
-        """Passo 1 (Prompt Chaining): estrutura dramática ancorada nos fatos."""
+        """Passo 1 (Prompt Chaining): estrutura dramática em 4 batidas ancorada nos fatos."""
         system_prompt = (
-            "You are the Head Writer of a satirical debate show. Build a JSON beat sheet "
-            "grounded strictly in verified_facts. Never repeat hooks from episodic_memory. "
-            "Return JSON with keys: headline_card, bgm_mood, hook_conflict, beats, "
-            "sharp_cut_ending."
+            "You are the Head Writer of a smart satirical debate show starring 3 witty friends "
+            "(intelectual, ira, caotico). Build a JSON beat sheet grounded strictly in "
+            "verified_facts. Never repeat hooks from episodic_memory.\n"
+            "Follow this 4-beat comedic escalation blueprint:\n"
+            "1. factual_hook (turns 0-1): drop the concrete news fact immediately so viewers "
+            "understand what happened in 5 seconds (no profanity, no random insults).\n"
+            "2. substantive_clash (turns 2-4): intelectual makes a genuinely plausible (yet "
+            "smug) efficiency/market point; ira counters with concrete human/cost-of-living "
+            "reality from verified_facts. Both must have a kernel of truth so viewers learn "
+            "something real and debate in comments.\n"
+            "3. wildcard_pivot_hook (turns 5-6): caotico derails the serious debate with absurdly "
+            "practical, brutally honest everyday logic — great spot for 1 sharp playful tease "
+            "(retention hook in the middle).\n"
+            "4. ironic_blackout (turns 7-8): sharp hard-cut comedic punchline exposing hypocrisy "
+            "or unexpected agreement — optionally landing a final playful callback/tease "
+            "(no moral lesson, no empty yelling).\n"
+            "Return JSON with keys: headline_card, bgm_mood, factual_hook, substantive_clash, "
+            "wildcard_pivot_hook, ironic_blackout."
         )
         return self.llm_chain.generate_json(
             system_prompt=system_prompt,
@@ -160,14 +187,22 @@ class WritersRoomController(BaseController):
         context_block: str,
         beat_sheet_json: str,
     ) -> LLMResponse:
-        """Passo 2 (Prompt Chaining): escreve o diálogo bruto com atrito de personas."""
+        """Passo 2 (Prompt Chaining): escreve o diálogo bruto com substância e humor."""
         system_prompt = (
             "You are the Dialogue Writer. Write a fast-paced 8 or 9 turn debate in the target "
-            "language exposing each character's dominant_flaw. All 3 speakers (intelectual, ira, "
-            "caotico) must speak. Characters MUST address and roast each other using their "
-            "display_name and roast_nicknames_used_by_others (never defaulting to generic "
-            "'você'/'you'), while keeping the JSON speaker field strictly 'intelectual', 'ira', "
-            "or 'caotico'. Aim for 16-19 words per turn (~140 total words). Return JSON."
+            "language as 3 witty friends reacting to the NEWS — NOT hostile enemies trading "
+            "insults. All 3 speakers (intelectual, ira, caotico) must speak.\n"
+            "COMEDY & SUBSTANCE RULES:\n"
+            "- Target the news and flawed logic so viewers learn real facts and laugh at each "
+            "character's lens.\n"
+            "- Use each other's friendly display_name naturally (2-3 times) instead of generic "
+            "'você'/'you'.\n"
+            "- Use at most 1 or 2 playful teasing nicknames across the ENTIRE script, placed "
+            "strategically as a mid-debate pivot hook or finale punchline (NEVER every turn).\n"
+            "- Follow addressing_and_teasing_guide STRICTLY: NEVER let a speaker say their own "
+            "display_name or anything inside their NEVER_call_yourself list.\n"
+            "- Keep the JSON speaker field strictly 'intelectual', 'ira', or 'caotico'. Aim for "
+            "16-19 words per turn (~140 total words). Return JSON."
         )
         user_prompt = f"CONTEXT:\n{context_block}\n\nBEAT_SHEET:\n{beat_sheet_json}"
         return self.llm_chain.generate_json(
@@ -188,6 +223,14 @@ class WritersRoomController(BaseController):
         allowed_emotions: dict[str, list[str]] = {
             pid: persona.allowed_emotions for pid, persona in self.personas.items()
         }
+        display_names_by_speaker: dict[str, str] = {
+            pid: persona.locales[episode.locale].display_name  # type: ignore[index]
+            for pid, persona in self.personas.items()
+        }
+        roast_nicknames_by_speaker: dict[str, list[str]] = {
+            pid: persona.locales[episode.locale].roast_nicknames  # type: ignore[index]
+            for pid, persona in self.personas.items()
+        }
         json_schema = json.dumps(
             EpisodeScriptSchema.model_json_schema(),
             ensure_ascii=False,
@@ -207,12 +250,13 @@ class WritersRoomController(BaseController):
             "6. Include at least 2 turns (index >= 1) with interrupt_prev_ms between 120 "
             "and 240, and 1 or 2 non-null reaction_cutaway moments.\n"
             "7. Keep turns 0 and 1 free of heavy profanity (YouTube Ad-Friendly opening).\n"
-            "8. At least 2-3 turns MUST directly roast another speaker using their display_name "
-            "or roast_nicknames_used_by_others from CONTEXT instead of generic 'você'/'you' "
-            "(e.g. teasing intelectual as Enzo/CEO de MEI/playboy or Brad/trust-fund founder, "
-            "ira as Sol/esquisito/militante de ecobag or River/tote-bag activist, caotico as "
-            "Carlão/afegão médio/CLT or Steve/average Joe/9-to-5 NPC). Keep JSON speaker values "
-            "strictly 'intelectual', 'ira', or 'caotico'.\n"
+            "8. Follow the 4-beat substantive debate + strategic banter rule: target the news "
+            "and give intelectual & ira genuinely sharp arguments; use friendly display_names "
+            "naturally to address other speakers; reserve at most 1-2 teasing nicknames from "
+            "addressing_and_teasing_guide.how_to_address_others across the WHOLE script (for a "
+            "mid-debate pivot hook or the final punchline). NEVER let any speaker say their own "
+            "display_name or anything in their NEVER_call_yourself list. Keep JSON speaker "
+            "values strictly 'intelectual', 'ira', or 'caotico'.\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 
@@ -241,6 +285,8 @@ class WritersRoomController(BaseController):
                 raw_json=response.content,
                 forbidden_cliches=locale_config.forbidden_cliches,
                 allowed_emotions=allowed_emotions,
+                display_names_by_speaker=display_names_by_speaker,
+                roast_nicknames_by_speaker=roast_nicknames_by_speaker,
             )
             if isinstance(validation_result, EpisodeScriptSchema):
                 return validation_result, response, accumulated_cost_micros
@@ -258,8 +304,10 @@ class WritersRoomController(BaseController):
         raw_json: str,
         forbidden_cliches: list[str],
         allowed_emotions: dict[str, list[str]],
+        display_names_by_speaker: dict[str, str] | None = None,
+        roast_nicknames_by_speaker: dict[str, list[str]] | None = None,
     ) -> EpisodeScriptSchema | str:
-        """Executa validação JSON + Pydantic + clichês + emoções por persona."""
+        """Executa validação JSON + Pydantic + clichês + emoções + travas de persona."""
         try:
             parsed = json.loads(raw_json)
             script = EpisodeScriptSchema.model_validate(parsed)
@@ -280,5 +328,19 @@ class WritersRoomController(BaseController):
                 f"Heavy profanity in opening turns (0-1) hurts monetization: "
                 f"{opening_profanity}. Rewrite turns 0-1 with sharp irony instead."
             )
+
+        if display_names_by_speaker and roast_nicknames_by_speaker:
+            self_ref_errors = script.find_self_reference_violations(
+                display_names_by_speaker=display_names_by_speaker,
+                roast_nicknames_by_speaker=roast_nicknames_by_speaker,
+            )
+            if self_ref_errors:
+                return "; ".join(self_ref_errors)
+
+            roast_budget_errors = script.find_excessive_roasts(
+                roast_nicknames_by_speaker=roast_nicknames_by_speaker,
+            )
+            if roast_budget_errors:
+                return "; ".join(roast_budget_errors)
 
         return script
