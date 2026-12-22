@@ -38,6 +38,27 @@ class Settings(BaseSettings):
         alias="TELEGRAM_ALLOWED_CHAT_ID",
     )
 
+    # YouTube Data API v3 (2 projetos GCP isolados: BR e US = 20k unid/dia)
+    youtube_br_client_id: str | None = Field(default=None, alias="YOUTUBE_BR_CLIENT_ID")
+    youtube_br_client_secret: str | None = Field(default=None, alias="YOUTUBE_BR_CLIENT_SECRET")
+    youtube_br_refresh_token: str | None = Field(default=None, alias="YOUTUBE_BR_REFRESH_TOKEN")
+    youtube_us_client_id: str | None = Field(default=None, alias="YOUTUBE_US_CLIENT_ID")
+    youtube_us_client_secret: str | None = Field(default=None, alias="YOUTUBE_US_CLIENT_SECRET")
+    youtube_us_refresh_token: str | None = Field(default=None, alias="YOUTUBE_US_REFRESH_TOKEN")
+    youtube_default_privacy: str = Field(default="private", alias="YOUTUBE_DEFAULT_PRIVACY")
+
+    # Instagram Graph API (Meta) — exige URL HTTPS pública do `.mp4` (ex.: Cloudflare R2)
+    instagram_br_account_id: str | None = Field(default=None, alias="INSTAGRAM_BR_ACCOUNT_ID")
+    instagram_br_access_token: str | None = Field(default=None, alias="INSTAGRAM_BR_ACCESS_TOKEN")
+    instagram_us_account_id: str | None = Field(default=None, alias="INSTAGRAM_US_ACCOUNT_ID")
+    instagram_us_access_token: str | None = Field(default=None, alias="INSTAGRAM_US_ACCESS_TOKEN")
+    public_media_base_url: str | None = Field(default=None, alias="PUBLIC_MEDIA_BASE_URL")
+
+    # TikTok Content Posting API (Inbox/Draft ou Direct Post após aprovação do app)
+    tiktok_br_access_token: str | None = Field(default=None, alias="TIKTOK_BR_ACCESS_TOKEN")
+    tiktok_us_access_token: str | None = Field(default=None, alias="TIKTOK_US_ACCESS_TOKEN")
+    tiktok_publish_mode: str = Field(default="draft", alias="TIKTOK_PUBLISH_MODE")
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,0 +1,233 @@
+"""Conectores oficiais multi-plataforma para Instagram Reels e TikTok."""
+
+import time
+from typing import Literal
+
+import httpx2
+
+from src.errors import ProviderCallError
+from src.ports.publish_port import PlatformId, PublishedVideoResult, PublishVideoRequest
+
+META_GRAPH_BASE_URL = "https://graph.facebook.com/v21.0"
+TIKTOK_API_BASE_URL = "https://open.tiktokapis.com"
+SOCIAL_HTTP_TIMEOUT = httpx2.Timeout(120.0, connect=10.0)
+
+class InstagramReelsPublisher:
+    """Publica Reels via Meta Graph API (requer URL HTTPS pública do `.mp4`)."""
+
+    platform: PlatformId = "instagram"
+
+    def __init__(
+        self,
+        locale_tag: str,
+        ig_account_id: str,
+        access_token: str,
+        poll_interval_seconds: float = 3.0,
+        max_poll_attempts: int = 20,
+        http_client: httpx2.Client | None = None,
+    ) -> None:
+        """Configura conta Instagram Business/Creator e token da Graph API."""
+        self.provider_name = f"instagram_reels:{locale_tag.lower()}"
+        self.ig_account_id = ig_account_id
+        self.access_token = access_token
+        self.poll_interval_seconds = poll_interval_seconds
+        self.max_poll_attempts = max(1, max_poll_attempts)
+        self._client = http_client
+
+    def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
+        """Cria container REELS, aguarda processamento na Meta e publica no feed."""
+        if not request.public_video_url:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=(
+                    "Instagram Reels requires PUBLIC_MEDIA_BASE_URL to expose an HTTPS MP4 URL."
+                ),
+            )
+
+        client = self._client or httpx2.Client(timeout=SOCIAL_HTTP_TIMEOUT)
+        should_close = self._client is None
+        try:
+            create_resp = client.post(
+                f"{META_GRAPH_BASE_URL}/{self.ig_account_id}/media",
+                data={
+                    "media_type": "REELS",
+                    "video_url": request.public_video_url,
+                    "caption": f"{request.title}\n\n{request.description}"[:2200],
+                    "access_token": self.access_token,
+                },
+            )
+            self._check_response(create_resp)
+            creation_id = str(create_resp.json()["id"])
+
+            self._wait_container_ready(client, creation_id)
+
+            publish_resp = client.post(
+                f"{META_GRAPH_BASE_URL}/{self.ig_account_id}/media_publish",
+                data={
+                    "creation_id": creation_id,
+                    "access_token": self.access_token,
+                },
+            )
+            self._check_response(publish_resp)
+            media_id = str(publish_resp.json()["id"])
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, KeyError, ValueError) as ig_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"Instagram Reels publish failed: {ig_error}",
+            ) from ig_error
+        finally:
+            if should_close:
+                client.close()
+
+        return PublishedVideoResult(
+            platform="instagram",
+            provider_name=self.provider_name,
+            external_video_id=media_id,
+            external_url=f"https://www.instagram.com/reel/{media_id}/",
+            quota_units=1,
+            cost_micros=0,
+        )
+
+    def _wait_container_ready(self, client: httpx2.Client, creation_id: str) -> None:
+        """Consulta o status do container de vídeo até ficar `FINISHED`."""
+        for attempt in range(self.max_poll_attempts):
+            status_resp = client.get(
+                f"{META_GRAPH_BASE_URL}/{creation_id}",
+                params={"fields": "status_code", "access_token": self.access_token},
+            )
+            self._check_response(status_resp)
+            status_code = str(status_resp.json().get("status_code", "")).upper()
+            if status_code == "FINISHED":
+                return
+            if status_code in {"ERROR", "EXPIRED"}:
+                raise ProviderCallError(
+                    provider_name=self.provider_name,
+                    message=f"Instagram media container failed with status '{status_code}'.",
+                )
+            if attempt < self.max_poll_attempts - 1 and self.poll_interval_seconds > 0:
+                time.sleep(self.poll_interval_seconds)
+
+        raise ProviderCallError(
+            provider_name=self.provider_name,
+            message="Timed out waiting for Instagram Reels media container processing.",
+        )
+
+    def _check_response(self, response: httpx2.Response) -> None:
+        """Converte erros HTTP da Meta Graph API em `ProviderCallError`."""
+        if response.status_code < 400:
+            return
+        raise ProviderCallError(
+            provider_name=self.provider_name,
+            message=f"HTTP {response.status_code}: {response.text[:500]}",
+            status_code=response.status_code,
+            is_rate_limit=(response.status_code == 429),
+        )
+
+class TikTokPublisher:
+    """Envia vídeos 9:16 via TikTok Content Posting API (`draft` ou `direct`)."""
+
+    platform: PlatformId = "tiktok"
+
+    def __init__(
+        self,
+        locale_tag: str,
+        access_token: str,
+        publish_mode: Literal["draft", "direct"] = "draft",
+        http_client: httpx2.Client | None = None,
+    ) -> None:
+        """Configura token OAuth do TikTok e modo de envio (`draft` recomendado sem audit)."""
+        self.provider_name = f"tiktok_v2:{locale_tag.lower()}"
+        self.access_token = access_token
+        self.publish_mode = publish_mode
+        self._client = http_client
+
+    def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
+        """Inicializa sessão `FILE_UPLOAD` e envia os bytes do `.mp4` ao TikTok."""
+        if not request.video_path.exists():
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"Video file not found: '{request.video_path}'.",
+            )
+
+        video_bytes = request.video_path.read_bytes()
+        total_size = len(video_bytes)
+        endpoint_path = (
+            "/v2/post/publish/video/init/"
+            if self.publish_mode == "direct"
+            else "/v2/post/publish/inbox/video/init/"
+        )
+
+        init_payload: dict[str, object] = {
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": total_size,
+                "chunk_size": total_size,
+                "total_chunk_count": 1,
+            }
+        }
+        if self.publish_mode == "direct":
+            privacy_map = {
+                "public": "PUBLIC_TO_EVERYONE",
+                "unlisted": "SELF_ONLY",
+                "private": "SELF_ONLY",
+            }
+            init_payload["post_info"] = {
+                "title": request.title[:150],
+                "privacy_level": privacy_map.get(request.privacy_status, "SELF_ONLY"),
+            }
+
+        client = self._client or httpx2.Client(timeout=SOCIAL_HTTP_TIMEOUT)
+        should_close = self._client is None
+        try:
+            init_resp = client.post(
+                f"{TIKTOK_API_BASE_URL}{endpoint_path}",
+                headers={"Authorization": f"Bearer {self.access_token}"},
+                json=init_payload,
+            )
+            self._check_response(init_resp)
+            data_block = init_resp.json().get("data", {})
+            publish_id = str(data_block["publish_id"])
+            upload_url = str(data_block["upload_url"])
+
+            upload_resp = client.put(
+                upload_url,
+                headers={
+                    "Content-Type": "video/mp4",
+                    "Content-Length": str(total_size),
+                    "Content-Range": f"bytes 0-{total_size - 1}/{total_size}",
+                },
+                content=video_bytes,
+            )
+            self._check_response(upload_resp)
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, KeyError, ValueError) as tt_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"TikTok upload failed: {tt_error}",
+            ) from tt_error
+        finally:
+            if should_close:
+                client.close()
+
+        return PublishedVideoResult(
+            platform="tiktok",
+            provider_name=self.provider_name,
+            external_video_id=publish_id,
+            external_url=f"https://www.tiktok.com/creator-center/content?publish_id={publish_id}",
+            quota_units=1,
+            cost_micros=0,
+        )
+
+    def _check_response(self, response: httpx2.Response) -> None:
+        """Converte erros HTTP da TikTok API em `ProviderCallError`."""
+        if response.status_code < 400:
+            return
+        raise ProviderCallError(
+            provider_name=self.provider_name,
+            message=f"HTTP {response.status_code}: {response.text[:500]}",
+            status_code=response.status_code,
+            is_rate_limit=(response.status_code == 429),
+        )

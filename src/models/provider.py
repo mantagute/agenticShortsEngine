@@ -30,6 +30,7 @@ class ProviderCapability(Base):
     TTS = "TTS"
     ASR = "ASR"
     VISUAL = "VISUAL"
+    PUBLISH = "PUBLISH"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     enumerator: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)

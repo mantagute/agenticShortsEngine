@@ -1,0 +1,153 @@
+"""Testes de idempotência e isolamento parcial de falhas do `PublishController`."""
+
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from src.controllers.publish_controller import PublishController
+from src.database import Context, SessionLocal, request_context_var
+from src.errors import InvalidEpisodeTransition, ProviderCallError
+from src.models.episode_status import EpisodeStatus
+from src.models.topic_status import TopicStatus
+from src.ports.publish_port import PlatformId, PublishedVideoResult, PublishVideoRequest
+from src.repositories.episode_repository import EpisodeRepository
+from src.repositories.topic_repository import TopicRepository
+
+
+class _HealthyYouTubeStub:
+    """Simula publicação YouTube bem-sucedida contabilizando chamadas."""
+
+    platform: PlatformId = "youtube"
+
+    def __init__(self, provider_name: str) -> None:
+        self.provider_name = provider_name
+        self.calls = 0
+
+    def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
+        """Retorna ID e URL fictícios do Short publicado."""
+        del request
+        self.calls += 1
+        return PublishedVideoResult(
+            platform="youtube",
+            provider_name=self.provider_name,
+            external_video_id="yt-12345",
+            external_url="https://www.youtube.com/shorts/yt-12345",
+            quota_units=1600,
+        )
+
+
+class _FailOnceTikTokStub:
+    """Falha na 1ª tentativa (503 transitório) e publica na 2ª."""
+
+    platform: PlatformId = "tiktok"
+
+    def __init__(self, provider_name: str) -> None:
+        self.provider_name = provider_name
+        self.calls = 0
+        self.should_fail = True
+
+    def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
+        """Levanta `ProviderCallError` uma única vez e depois conclui o envio."""
+        del request
+        self.calls += 1
+        if self.should_fail:
+            self.should_fail = False
+            raise ProviderCallError(self.provider_name, "TikTok 503 temporary", 503)
+        return PublishedVideoResult(
+            platform="tiktok",
+            provider_name=self.provider_name,
+            external_video_id="tt-999",
+            external_url="https://www.tiktok.com/@canal/video/tt-999",
+            quota_units=1,
+        )
+
+
+def _seed_episode_for_publish(context: Context, video_path: Path, status: str) -> str:
+    """Cria `Topic` e `Episode` com `.mp4` stub pronto para o `PublishController`."""
+    suffix = uuid4().hex[:8]
+    topic = TopicRepository(context).create(
+        topic_data={
+            "title": f"Pauta publish {suffix}",
+            "summary": "Teste de publicacao multi-plataforma idempotente.",
+            "source_urls": [f"https://exemplo.com/pub-{suffix}"],
+            "verified_facts": ["Fato verificado."],
+            "published_at": datetime.now(UTC),
+            "max_age_hours": 36,
+            "brand_safety_score": 0.95,
+            "friction_score": 0.9,
+            "global_appeal": True,
+            "dedup_fingerprint": sha256(suffix.encode()).hexdigest(),
+        },
+        status_enumerator=TopicStatus.QUALIFIED,
+    )
+    episode_repo = EpisodeRepository(context)
+    episode = episode_repo.create(topic.id, "pt-BR", "pytest")
+    episode.headline_card = "Debate de teste"
+    video_path.parent.mkdir(parents=True, exist_ok=True)
+    video_path.write_bytes(b"fake-final-mp4")
+    episode.render_path = str(video_path)
+    episode_repo.update_status(episode, status, "Test setup", "pytest")
+    context.db_session.commit()
+    return episode.episode_key
+
+
+def test_publish_controller_fans_out_isolates_failure_and_retries_idempotently(
+    tmp_path: Path,
+) -> None:
+    """Falha no TikTok não derruba YouTube; retry reenvia apenas o TikTok."""
+    suffix = uuid4().hex[:8]
+    yt_stub = _HealthyYouTubeStub(f"yt_stub_{suffix}")
+    tt_stub = _FailOnceTikTokStub(f"tt_stub_{suffix}")
+
+    database_session = SessionLocal()
+    context = Context(request_id="test-publish-fanout", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        episode_key = _seed_episode_for_publish(
+            context,
+            tmp_path / "final.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        controller = PublishController(
+            publishers_by_locale={"pt-BR": [yt_stub, tt_stub]},
+        )
+
+        first_result = controller.publish_episode(episode_key)
+        first_by_platform = {item["platform"]: item for item in first_result["publications"]}
+        assert first_by_platform["youtube"]["status"] == "PUBLISHED"
+        assert first_by_platform["tiktok"]["status"] == "FAILED"
+        assert first_result["episode"]["youtube_video_id"] == "yt-12345"
+        assert yt_stub.calls == 1
+        assert tt_stub.calls == 1
+
+        second_result = controller.publish_episode(episode_key)
+        second_by_platform = {item["platform"]: item for item in second_result["publications"]}
+        assert second_by_platform["youtube"]["status"] == "ALREADY_PUBLISHED"
+        assert second_by_platform["tiktok"]["status"] == "PUBLISHED"
+        assert yt_stub.calls == 1
+        assert tt_stub.calls == 2
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()
+
+
+def test_publish_controller_rejects_unapproved_episode(tmp_path: Path) -> None:
+    """Bloqueia publicação de episódio ainda não aprovado no Estágio 2."""
+    database_session = SessionLocal()
+    context = Context(request_id="test-publish-409", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        episode_key = _seed_episode_for_publish(
+            context,
+            tmp_path / "final.mp4",
+            EpisodeStatus.AWAITING_APPROVAL,
+        )
+        controller = PublishController(publishers_by_locale={"pt-BR": []})
+        with pytest.raises(InvalidEpisodeTransition):
+            controller.publish_episode(episode_key)
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()

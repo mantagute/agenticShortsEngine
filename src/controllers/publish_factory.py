@@ -1,0 +1,73 @@
+"""Factory opt-in de publicadores multi-plataforma por locale (`pt-BR` e `en-US`)."""
+
+from typing import Literal
+
+from src.config import Settings, get_settings
+from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
+from src.connectors.youtube_publisher import YouTubePublisher
+from src.ports.publish_port import VideoPublisher
+
+
+def build_publishers_by_locale(
+    settings: Settings | None = None,
+) -> dict[str, list[VideoPublisher]]:
+    """Monta a lista de `VideoPublisher` ativos por idioma a partir do `.env`."""
+    cfg = settings or get_settings()
+    tiktok_mode: Literal["draft", "direct"] = (
+        "direct" if cfg.tiktok_publish_mode.lower() == "direct" else "draft"
+    )
+
+    locale_specs = [
+        (
+            "pt-BR",
+            "br",
+            cfg.youtube_br_client_id,
+            cfg.youtube_br_client_secret,
+            cfg.youtube_br_refresh_token,
+            cfg.instagram_br_account_id,
+            cfg.instagram_br_access_token,
+            cfg.tiktok_br_access_token,
+        ),
+        (
+            "en-US",
+            "us",
+            cfg.youtube_us_client_id,
+            cfg.youtube_us_client_secret,
+            cfg.youtube_us_refresh_token,
+            cfg.instagram_us_account_id,
+            cfg.instagram_us_access_token,
+            cfg.tiktok_us_access_token,
+        ),
+    ]
+
+    publishers_by_locale: dict[str, list[VideoPublisher]] = {}
+    for locale, tag, yt_id, yt_secret, yt_refresh, ig_id, ig_token, tt_token in locale_specs:
+        active_publishers: list[VideoPublisher] = []
+        if yt_id and yt_secret and yt_refresh:
+            active_publishers.append(
+                YouTubePublisher(
+                    locale_tag=tag,
+                    client_id=yt_id,
+                    client_secret=yt_secret,
+                    refresh_token=yt_refresh,
+                )
+            )
+        if ig_id and ig_token:
+            active_publishers.append(
+                InstagramReelsPublisher(
+                    locale_tag=tag,
+                    ig_account_id=ig_id,
+                    access_token=ig_token,
+                )
+            )
+        if tt_token:
+            active_publishers.append(
+                TikTokPublisher(
+                    locale_tag=tag,
+                    access_token=tt_token,
+                    publish_mode=tiktok_mode,
+                )
+            )
+        publishers_by_locale[locale] = active_publishers
+
+    return publishers_by_locale

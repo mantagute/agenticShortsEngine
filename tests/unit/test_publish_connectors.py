@@ -1,0 +1,208 @@
+"""Testes unitários offline dos conectores YouTube, Instagram Reels, TikTok e factory."""
+
+import json
+from pathlib import Path
+
+import httpx2
+import pytest
+
+from src.config import Settings
+from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
+from src.connectors.youtube_publisher import YouTubePublisher
+from src.controllers.publish_factory import build_publishers_by_locale
+from src.errors import ProviderCallError
+from src.ports.publish_port import PublishVideoRequest
+
+
+def _sample_request(
+    tmp_path: Path,
+    public_video_url: str | None = None,
+    title: str = "Enzo defende café de R$ 30 enquanto Carlão paga boleto",
+) -> PublishVideoRequest:
+    """Cria `PublishVideoRequest` com arquivo `.mp4` stub em disco."""
+    video_path = tmp_path / "final.mp4"
+    video_path.write_bytes(b"fake-mp4-binary-stream")
+    return PublishVideoRequest(
+        episode_key="ep-pub-test",
+        locale="pt-BR",
+        title=title,
+        description="Descrição de teste.",
+        video_path=video_path,
+        tags=("Shorts", "Comedia"),
+        public_video_url=public_video_url,
+        privacy_status="public",
+    )
+
+
+def test_youtube_publisher_resumable_upload_and_shorts_title(tmp_path: Path) -> None:
+    """Executa OAuth refresh + upload resumável 2-passos garantindo `#Shorts` no título."""
+    captured_metadata: dict = {}
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        if "oauth2.googleapis.com/token" in str(request.url):
+            return httpx2.Response(200, json={"access_token": "tok-yt-1"})
+        if request.method == "POST" and "upload/youtube/v3/videos" in str(request.url):
+            captured_metadata.update(json.loads(request.content.decode("utf-8")))
+            return httpx2.Response(
+                200,
+                headers={"Location": "https://upload.example/session-1"},
+            )
+        if request.method == "PUT" and str(request.url) == "https://upload.example/session-1":
+            return httpx2.Response(200, json={"id": "yt-abc123"})
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        publisher = YouTubePublisher(
+            locale_tag="br",
+            client_id="cid",
+            client_secret="csec",
+            refresh_token="ref",
+            http_client=mock_client,
+        )
+        result = publisher.publish_video(_sample_request(tmp_path))
+
+    assert "#Shorts" in captured_metadata["snippet"]["title"]
+    assert captured_metadata["snippet"]["categoryId"] == "23"
+    assert result.platform == "youtube"
+    assert result.external_video_id == "yt-abc123"
+    assert result.external_url == "https://www.youtube.com/shorts/yt-abc123"
+    assert result.quota_units == 1600
+
+
+def test_youtube_publisher_fetch_top_comments() -> None:
+    """Extrai textos de `commentThreads.list` para alimentar o Grounding Social."""
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        if "oauth2.googleapis.com/token" in str(request.url):
+            return httpx2.Response(200, json={"access_token": "tok-yt-2"})
+        if "youtube/v3/commentThreads" in str(request.url):
+            return httpx2.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "snippet": {
+                                "topLevelComment": {
+                                    "snippet": {"textDisplay": "O Carlão sou eu toda segunda!"}
+                                }
+                            }
+                        },
+                        {
+                            "snippet": {
+                                "topLevelComment": {
+                                    "snippet": {"textDisplay": "Esse Enzo é igual meu chefe"}
+                                }
+                            }
+                        },
+                    ]
+                },
+            )
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        comments = YouTubePublisher(
+            locale_tag="br",
+            client_id="cid",
+            client_secret="csec",
+            refresh_token="ref",
+            http_client=mock_client,
+        ).fetch_top_comments("yt-abc123", max_results=5)
+
+    assert comments == ["O Carlão sou eu toda segunda!", "Esse Enzo é igual meu chefe"]
+
+
+def test_instagram_reels_publisher_creates_polls_and_publishes(tmp_path: Path) -> None:
+    """Exige URL HTTPS pública, faz polling do container e publica o Reel."""
+    no_url_publisher = InstagramReelsPublisher(
+        locale_tag="br",
+        ig_account_id="ig-1",
+        access_token="ig-tok",
+    )
+    with pytest.raises(ProviderCallError, match="PUBLIC_MEDIA_BASE_URL"):
+        no_url_publisher.publish_video(_sample_request(tmp_path, public_video_url=None))
+
+    statuses = iter(["IN_PROGRESS", "FINISHED"])
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if request.method == "POST" and url.endswith("/ig-1/media"):
+            return httpx2.Response(200, json={"id": "ct-1"})
+        if request.method == "GET" and "/ct-1" in url:
+            return httpx2.Response(200, json={"status_code": next(statuses)})
+        if request.method == "POST" and url.endswith("/ig-1/media_publish"):
+            return httpx2.Response(200, json={"id": "ig-999"})
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        result = InstagramReelsPublisher(
+            locale_tag="br",
+            ig_account_id="ig-1",
+            access_token="ig-tok",
+            poll_interval_seconds=0.0,
+            http_client=mock_client,
+        ).publish_video(
+            _sample_request(tmp_path, public_video_url="https://cdn.example/ep/final.mp4")
+        )
+
+    assert result.platform == "instagram"
+    assert result.external_video_id == "ig-999"
+    assert result.external_url == "https://www.instagram.com/reel/ig-999/"
+
+
+def test_tiktok_publisher_draft_and_direct_modes(tmp_path: Path) -> None:
+    """Suporta envio para Inbox/Draft e Direct Post com `Content-Range`."""
+    captured_requests: list[tuple[str, dict, dict[str, str]]] = []
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if request.method == "POST":
+            captured_requests.append(
+                (url, json.loads(request.content.decode("utf-8")), dict(request.headers))
+            )
+            return httpx2.Response(
+                200,
+                json={"data": {"publish_id": "tt-77", "upload_url": "https://tt.upload/slot"}},
+            )
+        if request.method == "PUT" and url == "https://tt.upload/slot":
+            assert "content-range" in request.headers
+            return httpx2.Response(200)
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        draft_res = TikTokPublisher(
+            locale_tag="br",
+            access_token="tt-tok",
+            publish_mode="draft",
+            http_client=mock_client,
+        ).publish_video(_sample_request(tmp_path))
+
+        direct_res = TikTokPublisher(
+            locale_tag="br",
+            access_token="tt-tok",
+            publish_mode="direct",
+            http_client=mock_client,
+        ).publish_video(_sample_request(tmp_path))
+
+    assert "/inbox/video/init/" in captured_requests[0][0]
+    assert "post_info" not in captured_requests[0][1]
+    assert "/publish/video/init/" in captured_requests[1][0]
+    assert captured_requests[1][1]["post_info"]["privacy_level"] == "PUBLIC_TO_EVERYONE"
+    assert draft_res.external_video_id == "tt-77"
+    assert direct_res.platform == "tiktok"
+
+
+def test_build_publishers_by_locale_enables_only_configured_platforms() -> None:
+    """Factory opt-in ativa somente redes com credenciais presentes no `Settings`."""
+    settings = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql://x",
+        INTERNAL_TOKEN="tok",
+        YOUTUBE_BR_CLIENT_ID="id",
+        YOUTUBE_BR_CLIENT_SECRET="sec",
+        YOUTUBE_BR_REFRESH_TOKEN="ref",
+        TIKTOK_US_ACCESS_TOKEN="tt-us",
+    )
+    publishers = build_publishers_by_locale(settings)
+
+    assert [pub.platform for pub in publishers["pt-BR"]] == ["youtube"]
+    assert [pub.platform for pub in publishers["en-US"]] == ["tiktok"]

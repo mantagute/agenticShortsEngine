@@ -163,7 +163,7 @@ CREATE TABLE provider_capability (
 );
 
 INSERT INTO provider_capability (enumerator) VALUES
-    ('LLM'), ('EMBEDDING'), ('INGESTION'), ('TTS'), ('ASR'), ('VISUAL');
+    ('LLM'), ('EMBEDDING'), ('INGESTION'), ('TTS'), ('ASR'), ('VISUAL'), ('PUBLISH');
 
 CREATE TABLE provider_health (
     id                      SERIAL PRIMARY KEY,
@@ -210,3 +210,24 @@ CREATE TABLE metrics_snapshot (
     CONSTRAINT metrics_retention_faixa CHECK (average_view_percentage >= 0 AND average_view_percentage <= 100),
     CONSTRAINT metrics_comments_nao_negativo CHECK (comment_count >= 0)
 );
+
+-- 8. Publicacoes multi-plataforma idempotentes (YouTube Shorts, Instagram Reels, TikTok)
+CREATE TABLE episode_publication (
+    id                  BIGSERIAL PRIMARY KEY,
+    publication_key     CHAR(36)        NOT NULL UNIQUE,
+    episode_id          BIGINT          NOT NULL REFERENCES episode(id),
+    platform            VARCHAR(32)     NOT NULL,
+    status              VARCHAR(16)     NOT NULL DEFAULT 'PENDING',
+    external_video_id   VARCHAR(128),
+    external_url        TEXT,
+    last_error          TEXT,
+    published_at        TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    CONSTRAINT episode_platform_unico UNIQUE (episode_id, platform),
+    CONSTRAINT publication_platform_valida CHECK (platform IN ('youtube', 'instagram', 'tiktok')),
+    CONSTRAINT publication_status_valido CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
+);
+
+CREATE INDEX idx_episode_publication_episode
+    ON episode_publication (episode_id);
