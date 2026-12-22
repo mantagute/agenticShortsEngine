@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-backend:
+    name: Python Lint & Tests (Postgres 16)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ase_user
+          POSTGRES_PASSWORD: ase_test_password
+          POSTGRES_DB: agentic_shorts
+        ports:
+          - 9000:5432
+        options: >-
+          --health-cmd="pg_isready -U ase_user -d agentic_shorts"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      DATABASE_URL: postgresql+psycopg://ase_user:ase_test_password@127.0.0.1:9000/agentic_shorts
+      INTERNAL_TOKEN: ci-internal-token
+      MONTHLY_BUDGET_CAP_MICROS: "0"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install system FFmpeg and Postgres client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client
+
+      - name: Install Python dependencies
+        run: pip install -r requirements-worker.txt
+
+      - name: Apply database schema
+        run: PGPASSWORD=ase_test_password psql -h 127.0.0.1 -p 9000 -U ase_user -d agentic_shorts -f database/database.sql
+
+      - name: Run Ruff lint
+        run: ruff check src/ tests/
+
+      - name: Run pytest suite
+        run: pytest -v
+
+  renderer-typecheck:
+    name: Remotion TypeScript Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: renderer/package-lock.json
+
+      - name: Install renderer dependencies
+        working-directory: renderer
+        run: npm ci
+
+      - name: TypeScript typecheck
+        working-directory: renderer
+        run: npx tsc --noEmit

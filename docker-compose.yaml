@@ -6,7 +6,7 @@ services:
     env_file:
       - .env
     ports:
-      - "9000:5432"
+      - "127.0.0.1:9000:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/database.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
@@ -15,6 +15,66 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  api:
+    build:
+      context: .
+      target: api
+    container_name: ase-api
+    profiles: ["prod"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  telegram-bot:
+    build:
+      context: .
+      target: api
+    container_name: ase-telegram-bot
+    profiles: ["prod"]
+    restart: unless-stopped
+    command: ["python", "-m", "src.workers.telegram_bot"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      API_BASE_URL: http://api:8000
+    volumes:
+      - ./storage:/app/storage:ro
+    depends_on:
+      api:
+        condition: service_healthy
+
+  pipeline-worker:
+    build:
+      context: .
+      target: worker
+    container_name: ase-pipeline-worker
+    profiles: ["prod"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      API_BASE_URL: http://api:8000
+    volumes:
+      - ./assets:/app/assets:ro
+      - ./storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:
