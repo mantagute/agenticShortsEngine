@@ -18,6 +18,7 @@ YOUTUBE_RESUMABLE_UPLOAD_URL = (
 YOUTUBE_COMMENTS_URL = "https://www.googleapis.com/youtube/v3/commentThreads"
 YOUTUBE_UPLOAD_QUOTA_UNITS = 1600
 YOUTUBE_HTTP_TIMEOUT = httpx2.Timeout(120.0, connect=10.0)
+YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 
 def _ensure_shorts_title(raw_title: str) -> str:
     """Garante `#Shorts` no título respeitando o limite de 100 caracteres do YouTube."""
@@ -184,6 +185,37 @@ class YouTubePublisher:
                 provider_name=self.provider_name,
                 message=f"YouTube commentThreads fetch failed: {fetch_error}",
             ) from fetch_error
+        finally:
+            if should_close:
+                client.close()
+
+    def fetch_video_statistics(self, video_id: str) -> dict[str, int]:
+        """Consulta `views`, `likes` e `comment_count` via `videos.list` (1 unidade)."""
+        client, should_close = self._get_client()
+        try:
+            access_token = self._exchange_refresh_token(client)
+            response = client.get(
+                YOUTUBE_VIDEOS_URL,
+                headers={"Authorization": f"Bearer {access_token}"},
+                params={"part": "statistics", "id": video_id},
+            )
+            self._raise_for_api_error(response)
+            items = response.json().get("items", [])
+            if not items:
+                return {"views": 0, "likes": 0, "comment_count": 0}
+            stats = items[0].get("statistics", {})
+            return {
+                "views": int(stats.get("viewCount", 0)),
+                "likes": int(stats.get("likeCount", 0)),
+                "comment_count": int(stats.get("commentCount", 0)),
+            }
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, ValueError) as stats_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"YouTube statistics fetch failed: {stats_error}",
+            ) from stats_error
         finally:
             if should_close:
                 client.close()

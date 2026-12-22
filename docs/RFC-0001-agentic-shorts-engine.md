@@ -779,79 +779,74 @@ A ordem de registro em `src/app.py` é regra estrutural:
 3. `register_internal_token_middleware(application)` — valida `INTERNAL-TOKEN` (exceto `BYPASS_ENDPOINTS` como `/health`). Se inválido, retorna `qi_exception_to_response(ForbiddenNotInternal())` diretamente.
 4. `register_session_manager_middleware(application)` — camada mais interna (banco só abre para quem passou pela segurança): injeta a sessão no contexto, executa `rollback()` em exceções e `close()` no `finally`, **nunca `commit()`**.
 
-### 5.3 Estrutura Alvo do Repositório
+### 5.3 Estrutura Real do Repositório (v0.1)
 
 ```text
 agenticShortsEngine/
+├── .github/workflows/ci.yml          # CI: Ruff + pytest (Postgres 16) + tsc --noEmit
 ├── docs/
-│   └── RFC-0001-agentic-shorts-engine.md
+│   ├── RFC-0001-agentic-shorts-engine.md
+│   └── DEPLOY-AND-PLATFORMS.md       # Runbook VPS + YouTube + TikTok + Instagram Reels
 ├── database/
 │   └── database.sql                  # DDL PostgreSQL 16 (tabelas, constraints, enumeradores, indices)
 ├── config/
 │   ├── settings.yaml                 # Cadencia, hitl_mode, tetos FinOps e cadeias de fallback
 │   ├── locales/
-│   │   ├── pt_br.yaml                # Referencias culturais, vozes e projeto GCP BR
-│   │   └── en_us.yaml                # Referencias culturais, vozes e projeto GCP US
+│   │   ├── pt_br.yaml                # Referencias culturais e regras BR
+│   │   └── en_us.yaml                # Referencias culturais e regras US
 │   └── personas/
-│       ├── intelectual.yaml
-│       ├── ira.yaml
-│       └── caotico.yaml
+│       ├── intelectual.yaml          # Enzo / Brad + roast_nicknames
+│       ├── ira.yaml                  # Sol / River + roast_nicknames
+│       └── caotico.yaml              # Carlao / Steve + roast_nicknames
 ├── assets/
-│   ├── sprites_3d/                   # 5 expressoes x 3 estados de boca (enquadramento travado)
-│   ├── backgrounds/                  # Fundos fotograficos desfocados rotativos
-│   ├── sfx/                          # Efeitos sonoros pontuais
-│   └── bgm/                          # Trilhas de fundo rotativas
+│   ├── README.md                     # Guia dos assets binarios locais (fora do Git)
+│   └── sprites_3d/                   # 45 PNGs RGBA 720x720 recortados (gitignored)
+├── renderer/                         # Remotion 4 + React 19 + TypeScript (strict)
 ├── src/
 │   ├── app.py                        # create_app(), registro de middlewares, rotas e exception handlers
+│   ├── config.py                     # Settings 12-Factor (incl. redes opt-in)
 │   ├── constants.py
 │   ├── database.py                   # Engine SQLAlchemy, Context e SessionLocal
 │   ├── middlewares/
-│   ├── schemas/                      # JSON Schemas (additionalProperties: false)
+│   ├── schemas/                      # JSON Schemas (additionalProperties: false) e EpisodeScriptSchema
 │   ├── resources/                    # Portas de entrada HTTP (<= ~5 linhas por metodo)
-│   ├── controllers/                  # Regras de negocio, maquina de estados e commit()
-│   ├── ports/                        # Contratos typing.Protocol (LLM, Embedding, TTS, ASR, Visual, HITL)
+│   ├── controllers/                  # Regras de negocio, factories (llm/audio/publish) e orquestracao
+│   ├── ports/                        # Protocol (LLM, Embedding, TTS, ASR, Visual, HITL, Publish)
 │   ├── repositories/                 # Unica camada com queries SQLAlchemy e geracao de uuid4()
-│   ├── models/                       # Espelhos das tabelas (status importado antes das entidades)
+│   ├── models/                       # Espelhos das tabelas (incl. episode_publication, metrics_snapshot)
 │   ├── dtos/                         # Traducao model -> dict plano (deepcopy) e presenters HITL
-│   ├── connectors/                   # Clientes HTTP externos (Gemini, Groq, Telegram, ControlPlaneClient)
-│   ├── engines/                      # FFmpeg, alinhamento pre-mix, .ass, Sprite 3D, Feature Hashing
+│   ├── connectors/                   # Gemini, Groq, RSS, NewsPreview, Telegram, YouTube, Meta, TikTok
+│   ├── engines/                      # FFmpeg, alinhamento, RMS, chroma_key, remotion_renderer, cleanup
 │   ├── errors/                       # Excecoes tipadas ASE... (title, description, translation, code)
 │   ├── utils/                        # Loaders YAML/Pydantic, logger JSON, hash SHA-256
 │   └── workers/
-│       ├── week1_runner.py           # Runner E2E da Semana 1 (RSS -> Curador -> Writers' Room)
-│       ├── week2_audio_poc.py        # Runner E2E da Semana 2 (TTS -> Whisper/local -> .ass -> -14 LUFS)
-│       ├── pipeline_worker.py        # Loop de aquisicao de lease e orquestracao de estagios
-│       └── telegram_bot.py           # Composition Root HITL (cliente HTTP puro via INTERNAL-TOKEN)
+│       ├── pipeline_worker.py        # Loop 24/7 (lease SKIP LOCKED, publish, cleanup, --resynth/--rerender)
+│       └── telegram_bot.py           # Bot HITL Estagios 1 e 2 (--push-now ou agenda 09h/21h BRT)
 ├── tests/
-│   ├── unit/                         # Controllers, Pydantic, offsets, circuit breaker, FinOps
-│   ├── integration/                  # Repositories + PostgreSQL real (constraints, SKIP LOCKED)
-│   ├── api/                          # TestClient (INTERNAL-TOKEN, schemas, status codes, 4-field errors)
-│   └── connectors/                   # Mocks HTTP validando TIMEOUT e fallback em 429/5xx
-├── docker-compose.yml                # Servicos: postgres, api (target api), worker (target worker), telegram_bot (target api)
-├── Dockerfile                        # Multi-stage: target 'api' leve (~150MB) e target 'worker' (FFmpeg/ML)
+│   ├── unit/                         # Controllers, Pydantic, conectores offline, audio, Remotion, HITL
+│   └── api/                          # TestClient (INTERNAL-TOKEN, schemas, status codes, 4-field errors)
+├── docker-compose.yaml               # Dev (postgres) e Prod (--profile prod: 4 servicos isolados)
+├── Dockerfile                        # Multi-stage python:3.12-slim-bookworm ('api' e 'worker')
 ├── requirements-api.txt              # Dependencias leves da API e do Bot HTTP
-├── requirements-worker.txt           # Extensao com FFmpeg, faster-whisper, fastembed, Pillow, edge-tts
+├── requirements-worker.txt           # Extensao com Pillow para processamento de midia
 └── README.md
 ```
 
-### 5.4 Estratégia de Testes (`pytest`), Empacotamento e Execução Padronizada
+### 5.4 Estratégia de Testes (`pytest`), Empacotamento e CI
 
-* **Empacotamento Multi-Stage (`Dockerfile`):** o repositório mantém um único `Dockerfile` com dois *targets* para isolar peso de imagem sem dividir o projeto em múltiplos repositórios:
-  * `target: api` (~150 MB): Python + FastAPI + SQLAlchemy + cliente HTTP (`httpx`). Executa os containers `api` e `telegram_bot`.
-  * `target: worker`: estende a base adicionando `ffmpeg`, `faster-whisper`, `fastembed`, `Pillow` e `edge-tts`. Executa exclusivamente o container `pipeline_worker`.
-* **Subida do ambiente:** `docker compose up --build` sobe PostgreSQL 16 inicializado com `database/database.sql`, Control Plane API, Pipeline Worker e Telegram Bot em máquina Linux/macOS sem configuração manual oculta.
-* **Suíte `pytest` cobrindo todas as camadas:**
-  1. `tests/unit/`: valida transições permitidas e bloqueio de estados finais (`409`), orçamento Pydantic de `120–160` palavras e `<= 22`/turno, cálculo determinístico de offsets com `interrupt_prev_ms`, disjuntor `budget_ledger` e disparo de `cooldown_until` após 3 falhas.
-  2. `tests/integration/`: executa contra PostgreSQL real em container testando `CHECK` constraints (`cost_micros >= 0`, `locale IN (...)`), `UNIQUE (topic_id, locale)`, concorrência de `FOR UPDATE SKIP LOCKED` entre dois workers e `rollback` em falha parcial.
-  3. `tests/api/`: valida via FastAPI `TestClient` a recusa `403` sem `INTERNAL-TOKEN`, recusa `400` com campo extra (`additionalProperties: false`), retorno exclusivo de `..._key` (nunca `id` numérico) e envelope de erro de 4 campos em todos os `4xx`.
-  4. `tests/connectors/`: simula timeouts, `429` e `5xx` garantindo `TIMEOUT` explícito e acionamento da cadeia de fallback sem quebrar o episódio no meio do TTS/Visual.
+* **Empacotamento Multi-Stage (`Dockerfile`):** único `Dockerfile` sobre `python:3.12-slim-bookworm` (compatível com x86_64 e ARM64 Oracle Free Tier):
+  * `target: api`: Python + FastAPI + SQLAlchemy + `httpx2`. Executa `api` e `telegram-bot`.
+  * `target: worker`: adiciona `ffmpeg`, Node 22, bibliotecas do Chromium e `npx remotion browser ensure`. Executa `pipeline-worker`.
+* **Subida do ambiente:** `docker compose up -d` sobe apenas o Postgres em dev; `docker compose --profile prod up -d --build` sobe os 4 serviços em rede privada na VPS (`127.0.0.1` sem portas públicas).
+* **Integração Contínua (`.github/workflows/ci.yml`):** a cada push em `main`, executa `ruff check`, `pytest -v` contra PostgreSQL 16 real (aplicando `database/database.sql`) e `npx tsc --noEmit` no projeto `renderer/`.
 
-### 5.5 Roadmap de Implementação (4 Semanas — v0.1)
+### 5.5 Roadmap de Implementação (v0.1 Concluída)
 
-* **Semana 1 — Base, Banco, Contratos & Cérebro:** subir `docker-compose.yml` + `database/database.sql` (Postgres 16), camadas base (`app.py`, middlewares, `errors/`, `SchemaHandler`), `TopicController` + `EpisodeController` + `ProviderChain` de LLM (`Gemini → Groq → OpenRouter`) + coletores + `fastembed` + Sala de Roteiro (3 passos + Pydantic) + **abertura dos 2 projetos GCP e início da auditoria da YouTube Data API v3**.
-* **Semana 2 — Engenharia de Áudio & HITL Estágio 1 (Concluída):** `GeminiTTSConnector` (cascata gratuita com atuação via `tts_style`, retry `429 RPM`, *pacing* cooperativo e fallback por episódio inteiro), *step-level checkpointing* por `content_hash` SHA-256 em `episode_turn_asset`, trim/WAV 48kHz, alinhamento **pré-mix** (`GroqWhisperASRConnector` → `ProportionalASREngine`), offsets determinísticos, `.ass` colorido, master `-14 LUFS`, e Bot Telegram modular (`HITLMessenger` + `ControlPlaneClient` + `HITLBotController` + `hitl_presenter`) com aprovação/rejeição in-place e edição guiada de turnos (`PATCH /episode/{key}/turn/{idx}`).
-* **Semana 3 — Motor Visual Free-First & Preview no Estágio 2:** Asset Pack 3D (5 expressões × 3 bocas com enquadramento travado) + `VisualRenderer` com **Sprite 3D Reativo FFmpeg** (Tier 2 USD 0) + card de manchete (`0–3s`) + `reaction_cutaway` + composição final `1080x1920` + envio do `.mp4` renderizado para visualização e aprovação no Estágio 2 via Telegram (com porta aberta para futuro **React Web Studio** na Fase 2).
-* **Semana 4 — HITL Estágio 2, Go-Live em Rampa & Métricas:** aprovação final com resumo FinOps no Telegram + `YouTubeConnector` (2 projetos GCP, `private`/`unlisted` enquanto pré-auditoria) + go-live em **1 PT-BR + 1 EN-US/dia** (subindo para **2 + 2/dia** após validação de retenção) + job semanal de `metrics_snapshot`.
+* **Semana 1 — Base, Banco, Contratos & Cérebro (Concluída):** `docker-compose.yaml` + `database/database.sql` (Postgres 16), FastAPI (`app.py`, 4 middlewares LIFO, `errors/`), `TopicController` + `EpisodeController` + `LLMProviderChain` + RSS + Feature Hashing dedup + Sala de Roteiro (3 passos + Pydantic neuro-simbólico).
+* **Semana 2 — Engenharia de Áudio & HITL Estágio 1 (Concluída):** `GeminiTTSConnector` (`gemini-3.8-*-tts` com `speechMetadata` e `RIFF` WAV limpo + cascata gratuita), cache SHA-256 em `episode_turn_asset`, alinhamento **pré-mix** (`GroqWhisperASRConnector` → `ProportionalASREngine`), `-14 LUFS`, e Bot Telegram modular com edição guiada (`ForceReply`) e carimbos in-place.
+* **Semana 3 — Motor Visual Remotion & HITL Estágio 2 (Concluída):** sprites 3D RGBA (`chroma_key.py`), compositor **Remotion 4** 9:16 com estúdio editorial claro (*dot grid*), câmera centralizada contínua, recorte jornalístico `og:image` (`NewsPreviewConnector`), nomes do elenco sincronizados de `config/personas/*.yaml` (`writers_room_v2`) e aprovação de `.mp4` + push `09:00`/`21:00` no Telegram.
+* **Semana 4 — Multi-Plataforma, Worker 24/7, VPS & Métricas (Concluída — v0.1):** `VideoPublisher` + `episode_publication` (`YouTubePublisher`, `InstagramReelsPublisher`, `TikTokPublisher` *opt-in*), `PipelineOrchestrator` (`FOR UPDATE SKIP LOCKED` + limpeza de storage), `Dockerfile` multi-stage, CI GitHub Actions (Node 24), `MetricsController` (`metrics_snapshot` + `commentThreads.list`) e `docs/DEPLOY-AND-PLATFORMS.md`.
+* **Próximo ciclo (v0.2):** suporte Multi-Brand (`config/brands/<brand>/` incluindo canal feminino), Grounding Social automático na entrada do Curador (YouTube + Reddit), upgrade visual (*Talking-Head* / `@remotion/three`) e React Web Studio opcional.
 
 ---
 

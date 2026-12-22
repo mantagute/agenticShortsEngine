@@ -111,6 +111,41 @@ def test_youtube_publisher_fetch_top_comments() -> None:
     assert comments == ["O Carlão sou eu toda segunda!", "Esse Enzo é igual meu chefe"]
 
 
+def test_youtube_publisher_fetch_video_statistics() -> None:
+    """Extrai `views`, `likes` e `comment_count` via `videos.list`."""
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        if "oauth2.googleapis.com/token" in str(request.url):
+            return httpx2.Response(200, json={"access_token": "tok-yt-3"})
+        if "youtube/v3/videos" in str(request.url):
+            return httpx2.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "statistics": {
+                                "viewCount": "4200",
+                                "likeCount": "310",
+                                "commentCount": "48",
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        stats = YouTubePublisher(
+            locale_tag="br",
+            client_id="cid",
+            client_secret="csec",
+            refresh_token="ref",
+            http_client=mock_client,
+        ).fetch_video_statistics("yt-abc123")
+
+    assert stats == {"views": 4200, "likes": 310, "comment_count": 48}
+
+
 def test_instagram_reels_publisher_creates_polls_and_publishes(tmp_path: Path) -> None:
     """Exige URL HTTPS pública, faz polling do container e publica o Reel."""
     no_url_publisher = InstagramReelsPublisher(
