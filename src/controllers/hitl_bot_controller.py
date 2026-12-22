@@ -1,4 +1,4 @@
-"""Controller de orquestração HITL (Estágio 1) agnóstico de mensageiro.
+"""Controller de orquestração HITL (Estágios 1 e 2) agnóstico de mensageiro.
 
 Depende exclusivamente das portas `EpisodeControlPlane` e `HITLMessenger`:
 - Aplica segurança Fail-Closed validando `allowed_chat_id` antes de agir.
@@ -8,14 +8,18 @@ Depende exclusivamente das portas `EpisodeControlPlane` e `HITLMessenger`:
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from src.connectors.control_plane_client import ControlPlaneAPIError
 from src.dtos.hitl_presenter import (
     build_script_review_keyboard,
     build_turn_picker_keyboard,
+    build_video_review_keyboard,
     format_decided_script_card,
+    format_decided_video_caption,
     format_script_review_card,
+    format_video_review_caption,
 )
 from src.ports.hitl_port import EpisodeControlPlane, HITLMessenger
 from src.utils.logger import get_logger
@@ -23,6 +27,10 @@ from src.utils.logger import get_logger
 SCRIPT_DECISION_MAP: dict[str, str] = {
     "approve_script": "APPROVED",
     "reject_script": "REJECTED",
+}
+VIDEO_DECISION_MAP: dict[str, str] = {
+    "approve_video": "APPROVED",
+    "reject_video": "REJECTED",
 }
 
 
@@ -51,6 +59,8 @@ class HITLBotController:
         self.allowed_chat_id = str(allowed_chat_id)
         self.reviewer_name = reviewer_name
         self._pending_edits: dict[str, PendingTurnEdit] = {}
+        self._notified_script_keys: set[str] = set()
+        self._notified_video_keys: set[str] = set()
         self.logger = get_logger(__name__)
 
     def handle_update(self, update: dict[str, Any]) -> None:
@@ -61,6 +71,62 @@ class HITLBotController:
         if "message" in update:
             self._handle_message(update["message"])
 
+    def poll_and_notify_pending(self, limit: int = 5) -> int:
+        """Envia push automático para novos episódios `SCRIPTED` ou `AWAITING_APPROVAL`."""
+        notifications_sent = 0
+        notifications_sent += self._push_unseen_scripts(limit=limit)
+        notifications_sent += self._push_unseen_videos(limit=limit)
+        return notifications_sent
+
+    def _push_unseen_scripts(self, limit: int) -> int:
+        """Notifica proativamente roteiros `SCRIPTED` ainda não enviados nesta sessão."""
+        try:
+            episodes = self.api_client.list_episodes(status_filter="SCRIPTED", limit=limit)
+        except ControlPlaneAPIError as api_error:
+            self.logger.warning("Push check (SCRIPTED) failed: %s", api_error)
+            return 0
+
+        sent_count = 0
+        for summary in episodes:
+            episode_key = str(summary["episode_key"])
+            if episode_key in self._notified_script_keys:
+                continue
+            full_episode = self.api_client.get_episode(episode_key)
+            self.messenger.send_message(
+                chat_id=self.allowed_chat_id,
+                text=format_script_review_card(full_episode),
+                reply_markup=build_script_review_keyboard(episode_key),
+            )
+            self._notified_script_keys.add(episode_key)
+            sent_count += 1
+        return sent_count
+
+    def _push_unseen_videos(self, limit: int) -> int:
+        """Notifica proativamente vídeos `AWAITING_APPROVAL` ainda não enviados."""
+        try:
+            episodes = self.api_client.list_episodes(
+                status_filter="AWAITING_APPROVAL",
+                limit=limit,
+            )
+        except ControlPlaneAPIError as api_error:
+            self.logger.warning("Push check (AWAITING_APPROVAL) failed: %s", api_error)
+            return 0
+
+        sent_count = 0
+        for summary in episodes:
+            episode_key = str(summary["episode_key"])
+            if episode_key in self._notified_video_keys:
+                continue
+            full_episode = self.api_client.get_episode(episode_key)
+            if self._send_video_review_card(
+                chat_id=self.allowed_chat_id,
+                episode=full_episode,
+                notify_missing=False,
+            ):
+                self._notified_video_keys.add(episode_key)
+                sent_count += 1
+        return sent_count
+
     def _is_authorized(self, chat_id: str) -> bool:
         """Bloqueia silenciosamente qualquer chat diferente de `allowed_chat_id`."""
         if str(chat_id) != self.allowed_chat_id:
@@ -69,7 +135,7 @@ class HITLBotController:
         return True
 
     def _handle_message(self, message: dict[str, Any]) -> None:
-        """Interpreta comandos (`/pending`, `/edit`, `/cancel`, `/help`) ou texto livre."""
+        """Interpreta comandos (`/pending`, `/videos`, `/edit`, `/cancel`, `/help`)."""
         chat_id = str(message.get("chat", {}).get("id", ""))
         if not self._is_authorized(chat_id):
             return
@@ -82,14 +148,17 @@ class HITLBotController:
             self._handle_cancel_command(chat_id)
         elif text.startswith("/pending"):
             self._handle_pending_command(chat_id)
+        elif text.startswith("/videos"):
+            self._handle_videos_command(chat_id)
         elif text.startswith("/edit"):
             self._handle_edit_command(chat_id, text)
         elif text.startswith("/start") or text.startswith("/help"):
             self.messenger.send_message(
                 chat_id=chat_id,
                 text=(
-                    "Comandos HITL Estágio 1:\n"
-                    "/pending — listar episódios SCRIPTED para revisão\n"
+                    "Comandos HITL (Estágios 1 e 2):\n"
+                    "/pending — listar roteiros SCRIPTED para revisão\n"
+                    "/videos — enviar vídeos AWAITING_APPROVAL (.mp4)\n"
                     "/edit <episode_key> <turn_index> <novo texto> — atalho direto\n"
                     "/cancel — cancelar edição guiada em andamento"
                 ),
@@ -172,6 +241,64 @@ class HITLBotController:
                 text=format_script_review_card(full_episode),
                 reply_markup=build_script_review_keyboard(episode_key),
             )
+            self._notified_script_keys.add(episode_key)
+
+    def _handle_videos_command(self, chat_id: str) -> None:
+        """Lista episódios `AWAITING_APPROVAL` e envia cada `.mp4` para revisão."""
+        try:
+            episodes = self.api_client.list_episodes(
+                status_filter="AWAITING_APPROVAL",
+                limit=5,
+            )
+        except ControlPlaneAPIError as api_error:
+            self.messenger.send_message(
+                chat_id,
+                f"Erro [{api_error.code}]: {api_error.translation}",
+            )
+            return
+
+        if not episodes:
+            self.messenger.send_message(
+                chat_id,
+                "Nenhum vídeo AWAITING_APPROVAL aguardando aprovação.",
+            )
+            return
+
+        for summary in episodes:
+            episode_key = str(summary["episode_key"])
+            full_episode = self.api_client.get_episode(episode_key)
+            if self._send_video_review_card(
+                chat_id=chat_id,
+                episode=full_episode,
+                notify_missing=True,
+            ):
+                self._notified_video_keys.add(episode_key)
+
+    def _send_video_review_card(
+        self,
+        chat_id: str,
+        episode: dict[str, Any],
+        notify_missing: bool,
+    ) -> bool:
+        """Valida existência do `.mp4` em disco e envia o preview com botões."""
+        episode_key = str(episode["episode_key"])
+        raw_render_path = episode.get("render_path")
+        video_path = Path(str(raw_render_path)) if raw_render_path else None
+        if video_path is None or not video_path.exists():
+            if notify_missing:
+                self.messenger.send_message(
+                    chat_id,
+                    f"⚠️ Vídeo de {episode_key} não encontrado em disco ({raw_render_path}).",
+                )
+            return False
+
+        self.messenger.send_video(
+            chat_id=chat_id,
+            video_path=video_path,
+            caption=format_video_review_caption(episode),
+            reply_markup=build_video_review_keyboard(episode_key),
+        )
+        return True
 
     def _handle_edit_command(self, chat_id: str, raw_command: str) -> None:
         """Valida sintaxe de `/edit` e envia alteração de fala via `PATCH /turn`."""
@@ -218,6 +345,7 @@ class HITLBotController:
         raw_message_id = message.get("message_id")
         message_id = int(raw_message_id) if raw_message_id is not None else None
         original_text = message.get("text")
+        original_caption = message.get("caption")
 
         callback_data = str(callback_query.get("data", ""))
         parts = callback_data.split(":")
@@ -246,6 +374,16 @@ class HITLBotController:
                 callback_id=callback_id,
                 episode_key=parts[1],
                 decision=SCRIPT_DECISION_MAP[action],
+            )
+            return
+        if action in VIDEO_DECISION_MAP and len(parts) == 2:
+            self._handle_video_decision_callback(
+                chat_id=chat_id,
+                message_id=message_id,
+                original_caption=original_caption,
+                callback_id=callback_id,
+                episode_key=parts[1],
+                decision=VIDEO_DECISION_MAP[action],
             )
             return
 
@@ -392,4 +530,53 @@ class HITLBotController:
         self.messenger.send_message(
             chat_id,
             f"Decisão registrada: {episode_key} -> SCRIPT {decision}.",
+        )
+
+    def _handle_video_decision_callback(
+        self,
+        chat_id: str,
+        message_id: int | None,
+        original_caption: str | None,
+        callback_id: str,
+        episode_key: str,
+        decision: str,
+    ) -> None:
+        """Registra aprovação/rejeição de vídeo (`VIDEO`) e carimba a legenda."""
+        try:
+            self.api_client.submit_review(
+                episode_key=episode_key,
+                stage="VIDEO",
+                decision=decision,
+                reviewer=self.reviewer_name,
+            )
+        except ControlPlaneAPIError as api_error:
+            self.messenger.answer_callback_query(callback_id, f"Erro {api_error.code}")
+            self.messenger.send_message(
+                chat_id,
+                f"Erro [{api_error.code}]: {api_error.translation}",
+            )
+            return
+
+        self.messenger.answer_callback_query(callback_id, f"Vídeo {decision}!")
+        if message_id is not None:
+            episode_fallback = (
+                None if original_caption else self.api_client.get_episode(episode_key)
+            )
+            stamped_caption = format_decided_video_caption(
+                episode_key=episode_key,
+                decision=decision,
+                original_caption=original_caption,
+                episode=episode_fallback,
+            )
+            self.messenger.edit_message_caption(
+                chat_id=chat_id,
+                message_id=message_id,
+                caption=stamped_caption,
+                reply_markup={"inline_keyboard": []},
+            )
+            return
+
+        self.messenger.send_message(
+            chat_id,
+            f"Decisão registrada: {episode_key} -> VIDEO {decision}.",
         )

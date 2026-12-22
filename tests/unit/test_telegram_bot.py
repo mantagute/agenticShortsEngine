@@ -1,9 +1,12 @@
 """Testes do `HITLBotController` (segurança fail-closed, edição guiada e carimbos)."""
 
+from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 from src.connectors.control_plane_client import ControlPlaneAPIError
 from src.controllers.hitl_bot_controller import HITLBotController
+from src.workers.telegram_bot import resolve_due_push_slot
 
 
 class _FakeControlPlaneClient:
@@ -13,6 +16,7 @@ class _FakeControlPlaneClient:
         self.reviews_submitted: list[dict[str, Any]] = []
         self.turns_patched: list[tuple[str, int, str]] = []
         self.fail_next_review: ControlPlaneAPIError | None = None
+        self.video_render_path: str | None = None
         self.turn_texts: dict[int, str] = {
             0: "Falta mindset para extrair valuation.",
             1: "Valuation o caralho, paga meu boleto!",
@@ -24,19 +28,24 @@ class _FakeControlPlaneClient:
         locale: str | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
-        """Simula `GET /episodes` retornando 1 item quando o filtro é `SCRIPTED`."""
+        """Simula `GET /episodes` para Estágio 1 (`SCRIPTED`) e Estágio 2."""
         del locale, limit
-        if status_filter != "SCRIPTED":
-            return []
-        return [{"episode_key": "ep-123"}]
+        if status_filter == "SCRIPTED":
+            return [{"episode_key": "ep-123"}]
+        if status_filter == "AWAITING_APPROVAL" and self.video_render_path is not None:
+            return [{"episode_key": "ep-vid-1"}]
+        return []
 
     def get_episode(self, episode_key: str) -> dict[str, Any]:
-        """Simula `GET /episode/{episode_key}` refletindo edições em memória."""
+        """Simula `GET /episode/{episode_key}` refletindo edições e vídeo."""
+        is_video = episode_key == "ep-vid-1"
         return {
             "episode_key": episode_key,
             "locale": "pt-BR",
             "headline_card": "Vikings de IA e o Boleto",
-            "status": "SCRIPTED",
+            "status": "AWAITING_APPROVAL" if is_video else "SCRIPTED",
+            "visual_renderer": "remotion_3d_reactive" if is_video else None,
+            "render_path": self.video_render_path if is_video else None,
             "total_cost_usd": 0.0,
             "script_json": {
                 "turns": [
@@ -94,7 +103,9 @@ class _FakeHITLMessenger:
 
     def __init__(self) -> None:
         self.messages: list[dict[str, Any]] = []
+        self.videos: list[dict[str, Any]] = []
         self.edited_messages: list[dict[str, Any]] = []
+        self.edited_captions: list[dict[str, Any]] = []
         self.callbacks: list[tuple[str, str]] = []
 
     def send_message(
@@ -106,6 +117,23 @@ class _FakeHITLMessenger:
         """Armazena a mensagem enviada para inspeção nos asserts."""
         self.messages.append(
             {"chat_id": chat_id, "text": text, "reply_markup": reply_markup}
+        )
+
+    def send_video(
+        self,
+        chat_id: str,
+        video_path: Path,
+        caption: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """Armazena envios de `.mp4` para inspeção nos asserts."""
+        self.videos.append(
+            {
+                "chat_id": chat_id,
+                "video_path": video_path,
+                "caption": caption,
+                "reply_markup": reply_markup,
+            }
         )
 
     def answer_callback_query(self, callback_query_id: str, text: str) -> None:
@@ -125,6 +153,23 @@ class _FakeHITLMessenger:
                 "chat_id": chat_id,
                 "message_id": message_id,
                 "text": text,
+                "reply_markup": reply_markup,
+            }
+        )
+
+    def edit_message_caption(
+        self,
+        chat_id: str,
+        message_id: int,
+        caption: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """Armazena edições in-place de legendas de vídeo para inspeção."""
+        self.edited_captions.append(
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "caption": caption,
                 "reply_markup": reply_markup,
             }
         )
@@ -358,3 +403,112 @@ def test_api_error_surfaces_friendly_translation_to_telegram() -> None:
     assert messenger.callbacks == [("cb-3", "Erro ASE002003")]
     assert "ASE002003" in messenger.messages[0]["text"]
     assert "Revisão não permitida" in messenger.messages[0]["text"]
+
+
+def test_videos_command_sends_mp4_with_publish_and_reject_buttons(tmp_path: Path) -> None:
+    """Comando `/videos` envia `.mp4` existente com botões de Estágio 2."""
+    fake_mp4 = tmp_path / "final.mp4"
+    fake_mp4.write_bytes(b"fake-mp4-content")
+
+    api_client = _FakeControlPlaneClient()
+    api_client.video_render_path = str(fake_mp4)
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/videos"}})
+
+    assert len(messenger.videos) == 1
+    sent_video = messenger.videos[0]
+    assert sent_video["video_path"] == fake_mp4
+    assert "Vikings de IA e o Boleto" in sent_video["caption"]
+    buttons = sent_video["reply_markup"]["inline_keyboard"][0]
+    assert buttons[0]["callback_data"] == "approve_video:ep-vid-1"
+    assert buttons[1]["callback_data"] == "reject_video:ep-vid-1"
+
+
+def test_approve_video_submits_stage2_review_and_stamps_caption() -> None:
+    """Aprovar vídeo registra `VIDEO/APPROVED`, carimba legenda e remove botões."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-vid-ok",
+                "data": "approve_video:ep-vid-1",
+                "message": {
+                    "chat": {"id": "999"},
+                    "message_id": 88,
+                    "caption": "Preview original do video",
+                },
+            }
+        }
+    )
+
+    assert api_client.reviews_submitted == [
+        {
+            "episode_key": "ep-vid-1",
+            "stage": "VIDEO",
+            "decision": "APPROVED",
+            "reviewer": "telegram_operator",
+            "notes": None,
+        }
+    ]
+    assert messenger.callbacks == [("cb-vid-ok", "Vídeo APPROVED!")]
+    assert len(messenger.edited_captions) == 1
+    edited = messenger.edited_captions[0]
+    assert edited["message_id"] == 88
+    assert "✅ DECISÃO: VÍDEO APROVADO (PUBLISHED)" in edited["caption"]
+    assert edited["reply_markup"] == {"inline_keyboard": []}
+
+
+def test_poll_and_notify_pending_pushes_once_without_duplicates(tmp_path: Path) -> None:
+    """Push automático envia roteiro e vídeo novos apenas uma vez por episódio."""
+    fake_mp4 = tmp_path / "final.mp4"
+    fake_mp4.write_bytes(b"fake-mp4-content")
+
+    api_client = _FakeControlPlaneClient()
+    api_client.video_render_path = str(fake_mp4)
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    first_count = controller.poll_and_notify_pending()
+    second_count = controller.poll_and_notify_pending()
+
+    assert first_count == 2
+    assert second_count == 0
+    assert len(messenger.messages) == 1
+    assert len(messenger.videos) == 1
+
+
+def test_resolve_due_push_slot_triggers_only_once_at_9am_and_9pm() -> None:
+    """Janela agendada dispara apenas uma vez às `09:00` e às `21:00`."""
+    day_one = date(2026, 12, 22)
+    day_two = date(2026, 12, 23)
+
+    assert resolve_due_push_slot(datetime(2026, 12, 22, 8, 59), None) is None
+
+    morning_slot = resolve_due_push_slot(datetime(2026, 12, 22, 9, 0), None)
+    assert morning_slot == (day_one, 9)
+    assert resolve_due_push_slot(datetime(2026, 12, 22, 9, 30), morning_slot) is None
+    assert resolve_due_push_slot(datetime(2026, 12, 22, 15, 0), morning_slot) is None
+
+    night_slot = resolve_due_push_slot(datetime(2026, 12, 22, 21, 5), morning_slot)
+    assert night_slot == (day_one, 21)
+    assert resolve_due_push_slot(datetime(2026, 12, 22, 21, 40), night_slot) is None
+
+    next_morning_slot = resolve_due_push_slot(datetime(2026, 12, 23, 9, 0), night_slot)
+    assert next_morning_slot == (day_two, 9)

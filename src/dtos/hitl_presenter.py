@@ -95,3 +95,56 @@ def build_turn_picker_keyboard(
 
     rows.append([{"text": "⬅️ Voltar", "callback_data": f"back_card:{episode_key}"}])
     return {"inline_keyboard": rows}
+
+VIDEO_DECISION_STAMP_LABELS: dict[str, str] = {
+    "APPROVED": "✅ DECISÃO: VÍDEO APROVADO (PUBLISHED)",
+    "REJECTED": "❌ DECISÃO: VÍDEO REJEITADO (REJECTED)",
+}
+
+
+def format_video_review_caption(episode: dict[str, Any]) -> str:
+    """Formata a legenda do preview `.mp4` para aprovação final (Estágio 2)."""
+    lines = [
+        f"🎬 Preview [{episode['locale']}] — {episode['episode_key']}",
+        f"Manchete: {episode.get('headline_card') or '(sem manchete)'}",
+        (
+            f"Renderer: {episode.get('visual_renderer') or 'desconhecido'} | "
+            f"Custo: USD {episode.get('total_cost_usd', 0.0)}"
+        ),
+        "---",
+        "Assista acima e clique para publicar ou rejeitar este vídeo.",
+    ]
+    return "\n".join(lines)[:1024]
+
+
+def format_decided_video_caption(
+    episode_key: str,
+    decision: str,
+    original_caption: str | None = None,
+    episode: dict[str, Any] | None = None,
+) -> str:
+    """Aplica o carimbo imutável de decisão de vídeo no topo da legenda."""
+    stamp = VIDEO_DECISION_STAMP_LABELS.get(decision, f"DECISÃO VÍDEO: {decision}")
+    if original_caption:
+        return f"{stamp}\n\n{original_caption}"[:1024]
+    if episode is not None:
+        return f"{stamp}\n\n{format_video_review_caption(episode)}"[:1024]
+    return f"{stamp}\nEpisódio: {episode_key}"
+
+
+def build_video_review_keyboard(episode_key: str) -> dict[str, Any]:
+    """Cria teclado inline de Estágio 2 (Publicar Vídeo ou Rejeitar Vídeo)."""
+    return {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "✅ Publicar Vídeo",
+                    "callback_data": f"approve_video:{episode_key}",
+                },
+                {
+                    "text": "❌ Rejeitar Vídeo",
+                    "callback_data": f"reject_video:{episode_key}",
+                },
+            ]
+        ]
+    }

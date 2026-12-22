@@ -1,5 +1,6 @@
 """Portas abstratas (`Protocol`) da camada HITL entre bot, mensageiro e API."""
 
+from pathlib import Path
 from typing import Any, Protocol
 
 
@@ -19,6 +20,16 @@ class HITLMessenger(Protocol):
         """Envia mensagem de texto com suporte opcional a teclado de ações."""
         ...
 
+    def send_video(
+        self,
+        chat_id: str,
+        video_path: Path,
+        caption: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """Envia um arquivo `.mp4` com legenda e teclado inline opcional."""
+        ...
+
     def answer_callback_query(self, callback_query_id: str, text: str) -> None:
         """Confirma o recebimento de um clique em botão interativo."""
         ...
@@ -31,6 +42,16 @@ class HITLMessenger(Protocol):
         reply_markup: dict[str, Any] | None = None,
     ) -> None:
         """Atualiza o texto e/ou teclado inline de uma mensagem já enviada."""
+        ...
+
+    def edit_message_caption(
+        self,
+        chat_id: str,
+        message_id: int,
+        caption: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """Atualiza a legenda e/ou teclado inline de um vídeo já enviado."""
         ...
 
 
