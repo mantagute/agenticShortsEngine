@@ -26,8 +26,16 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v4.1"
+PROMPT_VERSION = "writers_room_v4.2"
 MAX_VALIDATION_RETRIES = 3
+MAX_HEADLINE_CARD_CHARS = 76
+PT_BR_FORBIDDEN_CALQUES: tuple[str, ...] = (
+    "vegetais festivos",
+    "legumes festivos",
+    "não-natalino",
+    "nao-natalino",
+    "amor de marca",
+)
 
 GOLD_FEW_SHOT_BY_LOCALE: dict[str, str] = {
     "pt-BR": (
@@ -214,7 +222,8 @@ class WritersRoomController(BaseController):
             "directly pays off an earlier claim from the same thread — strongly preferring "
             "`caotico` pitching a ridiculous loophole/callback or `intelectual` accidentally "
             "exposing their own hypocrisy. NEVER a serious or preachy moral speech from `ira`.\n"
-            "Return JSON with keys: headline_card, bgm_mood, single_thread_premise, "
+            "Return JSON with keys: headline_card (punchy, <= 72 chars, 100% natural in the "
+            "target language with zero English calques), bgm_mood, single_thread_premise, "
             "play_it_straight_angle, relay_chain, mid_tease_hook, callback_blackout."
         )
         return self.llm_chain.generate_json(
@@ -258,10 +267,11 @@ class WritersRoomController(BaseController):
             "untranslated English chunks in Portuguese (like 'o shopping capabilities'), and "
             "avoid repeating crutch words (like 'boleto') across multiple turns.\n"
             "7. Use each other's friendly display_name naturally (2-3 times) instead of "
-            "generic 'você'/'you'. Use at most 1 or 2 playful teasing nicknames across the "
-            "ENTIRE script, placed strategically as a mid-debate pivot hook or finale "
-            "punchline. Follow addressing_and_teasing_guide STRICTLY: NEVER let a speaker say "
-            "their own display_name or anything inside their NEVER_call_yourself list.\n"
+            "generic 'você'/'you' or invented vocatives like 'vizinho'. Use at most 1 or 2 "
+            "playful teasing nicknames across the ENTIRE script, placed strategically as a "
+            "mid-debate pivot hook or finale punchline. Follow addressing_and_teasing_guide "
+            "STRICTLY: NEVER let a speaker say their own display_name or anything inside their "
+            "NEVER_call_yourself list.\n"
             "8. NO PHANTOM REPLIES: Turn i may ONLY quote or react to something actually spoken "
             "in Turn i - 1 (never accuse Turn 0 of calling something 'brilliant' if Turn 0 only "
             "stated a neutral fact). Prefer `ira` opening Turn 0 with the news fact.\n"
@@ -272,10 +282,11 @@ class WritersRoomController(BaseController):
             "punchline (prefer `caotico` or an `intelectual` self-own), NEVER a tragic or "
             "preachy speech from `ira` (no 'fome alheia', 'o povo sofre', 'destroying lives').\n"
             "11. TRANSCREATION, NOT TRANSLATION: For `pt-BR`, write natural spoken Brazilian "
-            "Portuguese — never literal English calques like 'legumes festivos' (say 'legumes "
-            "de Natal') or 'amor de marca'.\n"
-            "12. Keep the JSON speaker field strictly 'intelectual', 'ira', or 'caotico'. Aim "
-            "for 16-19 words per turn (~140 total words). Return JSON.\n\n"
+            "Portuguese in BOTH `headline_card` AND every turn — never literal English calques "
+            "like 'vegetais festivos', 'legumes festivos', 'não-natalino', or 'amor de marca'.\n"
+            "12. Keep headline_card punchy and <= 72 characters. Keep the JSON speaker field "
+            "strictly 'intelectual', 'ira', or 'caotico'. Aim for tight Shorts pacing: "
+            "14-17 words per turn (~125-140 total words across 8-9 snappy turns). Return JSON.\n\n"
             "GOLD_RHYTHM_EXAMPLE (copy ONLY the conversational relay, continuity, and spoken "
             "rhythm — NEVER reuse its topic or jokes):\n"
             f"{gold_example}"
@@ -318,8 +329,9 @@ class WritersRoomController(BaseController):
             "CRITICAL RULES:\n"
             "1. turns[].index MUST be 0-based sequential integers starting at 0 (0, 1, 2...).\n"
             "2. turns[0].interrupt_prev_ms MUST be 0.\n"
-            "3. Write 8 or 9 turns with 16-19 words each so total words across turns.text "
-            "lands around 140 (strictly between 120 and 160, max 22 words per turn).\n"
+            "3. Write 8 or 9 snappy turns with 14-17 words each so total words across turns.text "
+            "lands around 125-140 (strictly between 120 and 160, max 22 words per turn). Keep "
+            "headline_card <= 72 characters so it never truncates on mobile.\n"
             "4. All 3 speakers (intelectual, ira, caotico) MUST speak using ONLY their "
             "allowed_emotions from CONTEXT, strictly alternating speakers on every turn.\n"
             "5. reaction_cutaway MUST be null or {\"speaker\", \"emotion\", \"duration_ms\"}.\n"
@@ -349,8 +361,10 @@ class WritersRoomController(BaseController):
             "moralizing speech from `ira` (e.g. 'fome alheia', 'o povo sofre', 'destroying "
             "lives') instead of a laugh-out-loud punchline, rewrite the finale as a sharp "
             "comedic callback (ideally from `caotico` or an ironic `intelectual` self-own). In "
-            "`pt-BR`, replace any stiff English calques (e.g. 'legumes festivos', 'amor de "
-            "marca') with natural spoken Brazilian Portuguese.\n"
+            "`pt-BR`, replace any stiff English calques in `headline_card` or turns (e.g. "
+            "'vegetais festivos', 'legumes festivos', 'não-natalino', 'amor de marca') with "
+            "natural spoken Brazilian Portuguese, and replace invented vocatives like 'vizinho' "
+            "with the peer's real `display_name`.\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 
@@ -381,6 +395,7 @@ class WritersRoomController(BaseController):
                 allowed_emotions=allowed_emotions,
                 display_names_by_speaker=display_names_by_speaker,
                 roast_nicknames_by_speaker=roast_nicknames_by_speaker,
+                locale=episode.locale,
             )
             if isinstance(validation_result, EpisodeScriptSchema):
                 return validation_result, response, accumulated_cost_micros
@@ -400,13 +415,34 @@ class WritersRoomController(BaseController):
         allowed_emotions: dict[str, list[str]],
         display_names_by_speaker: dict[str, str] | None = None,
         roast_nicknames_by_speaker: dict[str, list[str]] | None = None,
+        locale: str = "pt-BR",
     ) -> EpisodeScriptSchema | str:
-        """Executa validação JSON + Pydantic + clichês + emoções + travas de persona."""
+        """Executa validação JSON + Pydantic + manchete + calques + travas de persona."""
         try:
             parsed = json.loads(raw_json)
             script = EpisodeScriptSchema.model_validate(parsed)
         except (json.JSONDecodeError, ValidationError) as err:
             return str(err)
+
+        headline_len = len(script.headline_card.strip())
+        if headline_len > MAX_HEADLINE_CARD_CHARS:
+            return (
+                f"headline_card is {headline_len} chars (max {MAX_HEADLINE_CARD_CHARS}). "
+                "Shorten headline_card into a punchy mobile headline <= 72 characters."
+            )
+
+        if locale.lower().startswith("pt"):
+            all_pt_text = " ".join(
+                [script.headline_card.lower(), *(turn.text.lower() for turn in script.turns)]
+            )
+            calques_found = [
+                phrase for phrase in PT_BR_FORBIDDEN_CALQUES if phrase in all_pt_text
+            ]
+            if calques_found:
+                return (
+                    f"Literal English calques found in pt-BR: {calques_found}. "
+                    "Rewrite them into natural spoken Brazilian Portuguese."
+                )
 
         cliches = script.find_forbidden_cliches(forbidden_cliches)
         if cliches:

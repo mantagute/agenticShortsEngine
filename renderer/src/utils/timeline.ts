@@ -165,22 +165,23 @@ export function buildSpriteAssetPath(
  * Deslocamento horizontal (em px locais antes do `scale`) para centralizar cada
  * personagem do trio em `x = 540px`.
  *
- * Cada slot da bancada ocupa `560 - 66 - 66 = 428px` de pitch horizontal, logo os
- * centros ficam em `-428` (`intelectual`), `0` (`ira`) e `+428` (`caotico`).
+ * Cada slot da bancada ocupa `680 - 100 - 100 = 480px` de pitch horizontal, logo os
+ * centros ficam em `-480` (`intelectual`), `0` (`ira`) e `+480` (`caotico`).
  */
 export const SPEAKER_CENTER_PAN_X: Record<SpeakerId, number> = {
-  intelectual: 428,
+  intelectual: 480,
   ira: 0,
-  caotico: -428,
+  caotico: -480,
 };
 
 /**
  * Calcula zoom e deslocamento horizontal da câmera virtual sobre o trio ancorado.
  *
- * Mantém os 3 personagens sempre 100% opacos lado a lado na mesma bancada e
- * centraliza sempre quem está falando (ou reagindo no cutaway) em `x = 540px`.
- * Para que o enquadramento seja exato em qualquer zoom, o CSS deve aplicar
- * `scale(scale) translateX(panX)` nessa ordem com `transformOrigin: "50% 100%"`.
+ * Mantém os 3 personagens sempre 100% opacos lado a lado na mesma bancada com
+ * planos bem distintos (`medium` trio aberto, `split` dupla, `closeup` individual
+ * e `cutaway` fechado na reação). Para que o enquadramento seja exato em qualquer
+ * zoom, o CSS deve aplicar `scale(scale) translateX(panX)` nessa ordem com
+ * `transformOrigin: "50% 100%"`.
  *
  * @param turn Turno atualmente em exibição.
  * @param currentMs Posição temporal atual em milissegundos.
@@ -192,28 +193,28 @@ export function computeCameraTransform(
 ): CameraTransform {
   if (isInReactionCutaway(turn, currentMs) && turn.reactionCutaway !== null) {
     return {
-      scale: 1.62,
+      scale: 1.64,
       panX: SPEAKER_CENTER_PAN_X[turn.reactionCutaway.speaker],
     };
   }
 
   if (turn.cameraShot === "closeup") {
     return {
-      scale: 1.54,
+      scale: 1.56,
       panX: SPEAKER_CENTER_PAN_X[turn.speaker],
     };
   }
 
   if (turn.cameraShot === "split") {
     return {
-      scale: 1.42,
-      panX: SPEAKER_CENTER_PAN_X[turn.speaker],
+      scale: 1.24,
+      panX: Math.round(SPEAKER_CENTER_PAN_X[turn.speaker] * 0.52),
     };
   }
 
   return {
-    scale: 1.32,
-    panX: SPEAKER_CENTER_PAN_X[turn.speaker],
+    scale: 0.88,
+    panX: 0,
   };
 }
 
@@ -229,7 +230,7 @@ export function computeCameraTransform(
 export function computeCameraTransformForTurnEnd(turn: TurnProp): CameraTransform {
   if (turn.reactionCutaway !== null) {
     return {
-      scale: 1.62,
+      scale: 1.64,
       panX: SPEAKER_CENTER_PAN_X[turn.reactionCutaway.speaker],
     };
   }

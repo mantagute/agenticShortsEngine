@@ -44,10 +44,6 @@ export const HeadlineCard: React.FC<HeadlineCardProps> = ({
   const sourceDomain = newsCard?.sourceDomain || "";
   const publishedLabel = newsCard?.publishedLabel || "";
   const previewImageFile = newsCard?.previewImageFile || null;
-  const originalTitle = newsCard?.originalTitle?.trim() || "";
-  const showOriginalTitle =
-    originalTitle.length > 0 &&
-    originalTitle.toLowerCase() !== trimmedHeadline.toLowerCase();
 
   const heroEndFrame = Math.round(TIMING_CONSTANTS.headlineDurationSeconds * fps);
   const heroFadeStartFrame = Math.round(TIMING_CONSTANTS.headlineFadeStartSeconds * fps);
@@ -89,8 +85,6 @@ export const HeadlineCard: React.FC<HeadlineCardProps> = ({
           publishedLabel={publishedLabel}
           previewImageFile={previewImageFile}
           headline={trimmedHeadline}
-          originalTitle={originalTitle}
-          showOriginalTitle={showOriginalTitle}
           opacity={heroOpacity}
           translateY={heroTranslateY}
           highlightPercent={highlightPercent}

@@ -27,10 +27,6 @@ type BaseNewsCardProps = {
 export type HeroNewsClippingProps = BaseNewsCardProps & {
   /** Domínio normalizado do portal exibido no cabeçalho. */
   sourceDomain: string;
-  /** Título original da matéria para ancoragem factual. */
-  originalTitle: string;
-  /** Indica se o título original difere da manchete e deve ser exibido. */
-  showOriginalTitle: boolean;
   /** Deslocamento vertical animado em pixels (`slide-in`). */
   translateY: number;
   /** Percentual (`0..100`) do marca-texto amarelo animado. */
@@ -48,8 +44,6 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
   publishedLabel,
   previewImageFile,
   headline,
-  originalTitle,
-  showOriginalTitle,
   opacity,
   translateY,
   highlightPercent,
@@ -58,7 +52,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
     <div
       style={{
         position: "absolute",
-        top: 64,
+        top: 108,
         left: 56,
         right: 56,
         zIndex: 25,
@@ -67,7 +61,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
         backgroundColor: "#FFFFFF",
         border: "1px solid rgba(15, 23, 42, 0.12)",
         borderRadius: 22,
-        padding: "18px 24px 20px",
+        padding: "16px 22px 18px",
         boxShadow:
           "0 28px 60px rgba(15, 23, 42, 0.18), 0 6px 16px rgba(15, 23, 42, 0.08)",
         fontFamily: FONT_STACKS.primary,
@@ -140,7 +134,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
           src={staticFile(previewImageFile)}
           style={{
             width: "100%",
-            height: 340,
+            height: 245,
             objectFit: "cover",
             objectPosition: "50% 20%",
             borderRadius: 14,
@@ -156,7 +150,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
       {/* Manchete com marca-texto amarelo animado */}
       <div
         style={{
-          fontSize: 32,
+          fontSize: 30,
           fontWeight: 900,
           lineHeight: 1.2,
           color: "#0F172A",
@@ -177,25 +171,6 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
           {headline}
         </span>
       </div>
-
-      {/* Título original da matéria como ancoragem factual */}
-      {showOriginalTitle ? (
-        <div
-          style={{
-            marginTop: 8,
-            fontSize: 18,
-            fontWeight: 500,
-            lineHeight: 1.3,
-            color: "#64748B",
-            display: "-webkit-box",
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-          }}
-        >
-          “{originalTitle}”
-        </div>
-      ) : null}
     </div>
   );
 };
@@ -212,6 +187,8 @@ export const PinnedNewsBanner: React.FC<BaseNewsCardProps> = ({
   headline,
   opacity,
 }) => {
+  const headlineFontSize = headline.length <= 62 ? 28 : headline.length <= 84 ? 24 : 21;
+
   return (
     <div
       style={{
@@ -238,8 +215,8 @@ export const PinnedNewsBanner: React.FC<BaseNewsCardProps> = ({
         <Img
           src={staticFile(previewImageFile)}
           style={{
-            width: 132,
-            height: 132,
+            width: 116,
+            height: 116,
             borderRadius: 14,
             objectFit: "cover",
             objectPosition: "50% 20%",
@@ -295,12 +272,12 @@ export const PinnedNewsBanner: React.FC<BaseNewsCardProps> = ({
         </div>
         <div
           style={{
-            fontSize: 30,
+            fontSize: headlineFontSize,
             fontWeight: 900,
-            lineHeight: 1.18,
+            lineHeight: 1.15,
             color: "#0F172A",
             display: "-webkit-box",
-            WebkitLineClamp: 2,
+            WebkitLineClamp: 3,
             WebkitBoxOrient: "vertical",
             overflow: "hidden",
           }}

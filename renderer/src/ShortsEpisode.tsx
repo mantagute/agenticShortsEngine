@@ -22,8 +22,12 @@ import { computeImpactShakeOffset, resolveActiveTurn } from "./utils/timeline";
  */
 export const ShortsEpisode: React.FC<RenderEpisodeProps> = (props) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { fps, durationInFrames } = useVideoConfig();
   const currentMs = (frame / fps) * 1000;
+  const progressPercent = Math.min(
+    100,
+    (frame / Math.max(1, durationInFrames)) * 100,
+  );
 
   const { activeTurn, previousTurn } = resolveActiveTurn(props.turns, currentMs);
   if (activeTurn === null) {
@@ -51,7 +55,7 @@ export const ShortsEpisode: React.FC<RenderEpisodeProps> = (props) => {
         />
       </div>
 
-      {/* Bancada frontal em zIndex superior cobrindo a base reta dos bustos */}
+      {/* Bancada frontal 100% opaca cobrindo a base reta dos bustos */}
       <div
         style={{
           position: "absolute",
@@ -60,12 +64,31 @@ export const ShortsEpisode: React.FC<RenderEpisodeProps> = (props) => {
           right: 0,
           height: 495,
           zIndex: 10,
-          background:
-            "linear-gradient(to bottom, rgba(16, 13, 18, 0.96) 0%, rgba(8, 8, 12, 1.0) 100%)",
-          borderTop: `3px solid ${activeAccent}`,
+          background: "linear-gradient(to bottom, #100D12 0%, #08080C 100%)",
           boxShadow: "0 -14px 36px rgba(15, 23, 42, 0.22)",
         }}
-      />
+      >
+        {/* Barra de progresso de retenção integrada à borda superior da bancada */}
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 5,
+            backgroundColor: "rgba(255, 255, 255, 0.14)",
+          }}
+        >
+          <div
+            style={{
+              height: "100%",
+              width: `${progressPercent}%`,
+              backgroundColor: activeAccent,
+              boxShadow: `0 0 14px ${activeAccent}`,
+            }}
+          />
+        </div>
+      </div>
 
       <KaraokeSubtitles
         activeTurn={activeTurn}

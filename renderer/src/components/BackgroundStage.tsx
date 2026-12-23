@@ -1,35 +1,28 @@
 /**
  * @file Palco visual editorial claro (ciclorama pérola + grade pontilhada).
  *
- * Fornece fundo limpo de estúdio com iluminação sutil na cor da persona ativa,
- * sombra suave de chão acima da bancada e barra superior de retenção.
+ * Fornece fundo limpo de estúdio com iluminação sutil na cor da persona ativa
+ * e sombra suave de chão acima da bancada.
  */
 
 import React from "react";
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill } from "remotion";
 import { SPEAKER_THEME } from "../theme";
 import { SpeakerId } from "../types";
 
 /** Propriedades esperadas pelo componente `BackgroundStage`. */
 type BackgroundStageProps = {
-  /** Persona falando no frame atual para tingir o halo sutil e a barra de topo. */
+  /** Persona falando no frame atual para tingir o halo sutil de fundo. */
   activeSpeaker: SpeakerId;
 };
 
 /**
- * Renderiza o ciclorama editorial claro, grade arquitetônica e barra de progresso.
+ * Renderiza o ciclorama editorial claro e a grade arquitetônica pontilhada.
  *
  * @param props Identificador da persona em destaque no frame atual.
  */
 export const BackgroundStage: React.FC<BackgroundStageProps> = ({ activeSpeaker }) => {
-  const frame = useCurrentFrame();
-  const { durationInFrames } = useVideoConfig();
   const activeTheme = SPEAKER_THEME[activeSpeaker];
-
-  const progressPercent = Math.min(
-    100,
-    (frame / Math.max(1, durationInFrames)) * 100,
-  );
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#F4F5F8", overflow: "hidden" }}>
@@ -63,19 +56,6 @@ export const BackgroundStage: React.FC<BackgroundStageProps> = ({ activeSpeaker 
         style={{
           background: `radial-gradient(circle at 50% 44%, ${activeTheme.glow} 0%, transparent 56%)`,
           opacity: 0.16,
-        }}
-      />
-
-      {/* Barra de progresso de retenção no topo */}
-      <div
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          height: 10,
-          width: `${progressPercent}%`,
-          backgroundColor: activeTheme.accent,
-          boxShadow: `0 0 18px ${activeTheme.accent}`,
         }}
       />
     </AbsoluteFill>

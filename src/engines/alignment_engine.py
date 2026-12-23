@@ -1,5 +1,7 @@
-"""Engine CPU para alinhamento proporcional, offsets determinísticos e `.ass`."""
+"""Engine CPU para alinhamento proporcional, reconciliação ASR, offsets e `.ass`."""
 
+import difflib
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,6 +79,136 @@ class ProportionalASREngine:
             cursor_ms = word_end_ms
 
         return TurnAlignment(words=aligned, provider_name=self.provider_name, cost_micros=0)
+
+
+def _normalize_token(token: str) -> str:
+    """Normaliza palavra removendo acentos, caixa e pontuação para matching ASR."""
+    decomposed = unicodedata.normalize("NFKD", token)
+    without_marks = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return "".join(ch for ch in without_marks.lower() if ch.isalnum())
+
+
+def _distribute_span_proportionally(
+    tokens: list[str],
+    start_ms: int,
+    end_ms: int,
+) -> list[tuple[int, int]]:
+    """Distribui `[start_ms, end_ms]` entre `tokens` pelo peso de caracteres."""
+    count = len(tokens)
+    if count == 0:
+        return []
+
+    safe_start = max(0, start_ms)
+    safe_end = max(safe_start + count, end_ms)
+    total_span = safe_end - safe_start
+    weights = [max(2, len(token)) for token in tokens]
+    total_weight = sum(weights)
+
+    spans: list[tuple[int, int]] = []
+    cursor_ms = safe_start
+    for idx, weight in enumerate(weights):
+        remaining = count - idx - 1
+        if idx == count - 1:
+            word_end_ms = safe_end
+        else:
+            raw_dur = max(1, round(total_span * (weight / total_weight)))
+            max_allowed_end = safe_end - remaining
+            word_end_ms = min(max_allowed_end, max(cursor_ms + 1, cursor_ms + raw_dur))
+        spans.append((cursor_ms, word_end_ms))
+        cursor_ms = word_end_ms
+    return spans
+
+
+def reconcile_words_with_script(
+    asr_words: list[AlignedWord],
+    expected_text: str,
+    duration_ms: int,
+) -> list[AlignedWord]:
+    """Reconcilia timestamps do ASR com o texto canônico do roteiro (zero typos)."""
+    script_tokens = [tok for tok in expected_text.split() if tok.strip()]
+    if not script_tokens:
+        return asr_words
+    if not asr_words:
+        return (
+            ProportionalASREngine()
+            .align_turn(Path("."), expected_text, "", max(len(script_tokens), duration_ms))
+            .words
+        )
+
+    script_norms = [_normalize_token(tok) for tok in script_tokens]
+    asr_norms = [_normalize_token(item.word) for item in asr_words]
+    matcher = difflib.SequenceMatcher(a=script_norms, b=asr_norms, autojunk=False)
+
+    # Pass 1: ancora matches exatos (`equal`) e redistribui substituições (`replace`).
+    slots: list[tuple[int, int] | None] = [None] * len(script_tokens)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for script_idx, asr_idx in zip(range(i1, i2), range(j1, j2), strict=True):
+                asr_item = asr_words[asr_idx]
+                slots[script_idx] = (
+                    max(0, asr_item.start_ms),
+                    max(max(0, asr_item.start_ms) + 1, asr_item.end_ms),
+                )
+        elif tag == "replace":
+            span_start = max(0, asr_words[j1].start_ms)
+            span_end = max(span_start + 1, asr_words[j2 - 1].end_ms)
+            distributed = _distribute_span_proportionally(
+                script_tokens[i1:i2],
+                span_start,
+                span_end,
+            )
+            for offset, span in enumerate(distributed):
+                slots[i1 + offset] = span
+        # `insert`: descarta alucinações extras do ASR.
+        # `delete`: mantém `None` para interpolação no Pass 2.
+
+    # Pass 2: interpola palavras engolidas pelo ASR entre os vizinhos ancorados.
+    idx = 0
+    total_tokens = len(script_tokens)
+    while idx < total_tokens:
+        if slots[idx] is not None:
+            idx += 1
+            continue
+        run_start = idx
+        while idx < total_tokens and slots[idx] is None:
+            idx += 1
+        run_end = idx
+        count = run_end - run_start
+
+        prev_slot = slots[run_start - 1] if run_start > 0 else None
+        next_slot = slots[run_end] if run_end < total_tokens else None
+        left_ms = prev_slot[1] if prev_slot is not None else 0
+        if next_slot is not None:
+            right_ms = next_slot[0]
+        else:
+            right_ms = max(duration_ms, left_ms + 40 * count)
+
+        if right_ms <= left_ms:
+            if next_slot is None:
+                right_ms = max(duration_ms, left_ms + 40 * count)
+            else:
+                right_ms = left_ms + 40 * count
+
+        distributed = _distribute_span_proportionally(
+            script_tokens[run_start:run_end],
+            left_ms,
+            right_ms,
+        )
+        for offset, span in enumerate(distributed):
+            slots[run_start + offset] = span
+
+    # Pass 3: garante monotonicidade estrita (`start >= 0`, `end >= start + 1`).
+    reconciled: list[AlignedWord] = []
+    prev_end_ms = 0
+    for token, slot in zip(script_tokens, slots, strict=True):
+        raw_start, raw_end = slot if slot is not None else (prev_end_ms, prev_end_ms + 40)
+        start_ms = max(0, max(prev_end_ms, raw_start))
+        end_ms = max(start_ms + 1, raw_end)
+        reconciled.append(AlignedWord(word=token, start_ms=start_ms, end_ms=end_ms))
+        prev_end_ms = end_ms
+
+    return reconciled
+
 
 def compute_timeline_offsets(
     durations_ms: list[int],

@@ -17,7 +17,7 @@ from src.connectors.news_preview_connector import (
 )
 from src.controllers.base_controller import BaseController
 from src.dtos.episode_dto import EpisodeDTO
-from src.engines.alignment_engine import compute_timeline_offsets
+from src.engines.alignment_engine import compute_timeline_offsets, reconcile_words_with_script
 from src.engines.audio_engine import AudioTurnEngine
 from src.errors import (
     EpisodeNotFound,
@@ -216,7 +216,7 @@ class RenderController(BaseController):
             offsets,
             strict=True,
         ):
-            words = [
+            raw_words = [
                 AlignedWord(
                     word=str(word_item["word"]),
                     start_ms=int(word_item["start_ms"]),
@@ -224,6 +224,11 @@ class RenderController(BaseController):
                 )
                 for word_item in asset.alignment_json.get("words", [])
             ]
+            words = reconcile_words_with_script(
+                asr_words=raw_words,
+                expected_text=turn.text,
+                duration_ms=int(asset.duration_ms),
+            )
             visual_turns.append(
                 VisualTurnInput(
                     turn_index=turn.index,

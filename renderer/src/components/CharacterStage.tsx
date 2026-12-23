@@ -88,7 +88,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
       <div
         style={{
           position: "absolute",
-          bottom: 455,
+          bottom: 440,
           display: "flex",
           flexDirection: "row",
           justifyContent: "center",
@@ -123,8 +123,8 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
             <div
               key={speakerId}
               style={{
-                marginLeft: -66,
-                marginRight: -66,
+                marginLeft: -100,
+                marginRight: -100,
                 zIndex: isSpotlight ? 5 : 2,
                 transformOrigin: "50% 100%",
                 transform: `translateY(${vocalBouncePx}px) scale(${memberScale}) scaleY(${blinkScaleY})`,
@@ -135,7 +135,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
             >
               <Img
                 src={staticFile(spritePath)}
-                style={{ width: 560, height: 560, objectFit: "contain", display: "block" }}
+                style={{ width: 680, height: 680, objectFit: "contain", display: "block" }}
               />
             </div>
           );

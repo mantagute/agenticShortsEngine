@@ -58,9 +58,9 @@ export const KaraokeSubtitles: React.FC<KaraokeSubtitlesProps> = ({
     <div
       style={{
         position: "absolute",
-        bottom: 240,
-        left: 56,
-        right: 56,
+        top: 1456,
+        left: 84,
+        right: 84,
         zIndex: 20,
         display: "flex",
         flexDirection: "column",
@@ -72,12 +72,12 @@ export const KaraokeSubtitles: React.FC<KaraokeSubtitlesProps> = ({
       <div
         style={{
           fontFamily: FONT_STACKS.primary,
-          fontSize: 25,
+          fontSize: 23,
           fontWeight: 900,
           letterSpacing: 1.8,
           color: STAGE_PALETTE.backdropBase,
           backgroundColor: activeTheme.accent,
-          padding: "7px 22px",
+          padding: "6px 20px",
           borderRadius: 999,
         }}
       >
@@ -90,7 +90,7 @@ export const KaraokeSubtitles: React.FC<KaraokeSubtitlesProps> = ({
           display: "flex",
           flexWrap: "wrap",
           justifyContent: "center",
-          gap: "14px 28px",
+          gap: "8px 22px",
           textAlign: "center",
         }}
       >
@@ -103,9 +103,9 @@ export const KaraokeSubtitles: React.FC<KaraokeSubtitlesProps> = ({
               style={{
                 display: "inline-block",
                 fontFamily: FONT_STACKS.subtitles,
-                fontSize: 62,
+                fontSize: 56,
                 fontWeight: 900,
-                lineHeight: 1.12,
+                lineHeight: 1.1,
                 textTransform: "uppercase",
                 color: isCurrentWord ? activeTheme.accent : STAGE_PALETTE.textPrimary,
                 transform: isCurrentWord ? "scale(1.06)" : "scale(1.0)",

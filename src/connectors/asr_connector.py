@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx2
 
+from src.engines.alignment_engine import reconcile_words_with_script
 from src.errors import ProviderCallError
 from src.ports.asr_port import AlignedWord, TurnAlignment
 
@@ -33,7 +34,6 @@ class GroqWhisperASRConnector:
         duration_ms: int,
     ) -> TurnAlignment:
         """Envia o WAV isolado ao Groq e extrai timestamps palavra-a-palavra."""
-        del duration_ms  # O Groq calcula timestamps reais diretamente do audio.
         language_code = locale.split("-")[0].lower()
         headers = {"Authorization": f"Bearer {self.api_key}"}
 
@@ -84,8 +84,13 @@ class GroqWhisperASRConnector:
             for item in raw_words
             if str(item.get("word", "")).strip()
         ]
+        reconciled_words = reconcile_words_with_script(
+            asr_words=aligned_words,
+            expected_text=expected_text,
+            duration_ms=duration_ms,
+        )
         return TurnAlignment(
-            words=aligned_words,
+            words=reconciled_words,
             provider_name=self.provider_name,
             cost_micros=0,
         )

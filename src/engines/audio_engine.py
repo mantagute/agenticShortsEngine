@@ -64,27 +64,89 @@ class AudioTurnEngine:
         turn_tracks: list[tuple[Path, int]],
         output_master_path: Path,
         timeout_seconds: int = 60,
+        sfx_events: list[tuple[Path, int, float]] | None = None,
+        bgm_path: Path | None = None,
+        bgm_gain_db: float = -23.0,
+        tail_pad_ms: int = 450,
     ) -> int:
-        """Posiciona cada turno em `start_ms` via `adelay` e masteriza em -14 LUFS."""
+        """Posiciona vozes, SFX e BGM na timeline com respiro final e masteriza em -14 LUFS."""
         if not turn_tracks:
             raise ValueError("turn_tracks cannot be empty.")
 
         output_master_path.parent.mkdir(parents=True, exist_ok=True)
         command: list[str] = ["ffmpeg", "-y"]
         filter_parts: list[str] = []
-        mix_labels: list[str] = []
+        voice_labels: list[str] = []
+        max_voice_end_ms = 0
 
         for idx, (wav_path, start_ms) in enumerate(turn_tracks):
             command.extend(["-i", str(wav_path)])
-            label = f"a{idx}"
+            label = f"v{idx}"
             filter_parts.append(f"[{idx}:a]adelay={start_ms}|{start_ms}[{label}]")
-            mix_labels.append(f"[{label}]")
+            voice_labels.append(f"[{label}]")
+            track_end_ms = start_ms + self.measure_wav_duration_ms(wav_path)
+            if track_end_ms > max_voice_end_ms:
+                max_voice_end_ms = track_end_ms
 
-        joined_labels = "".join(mix_labels)
-        filter_parts.append(
-            f"{joined_labels}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
-            "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
-        )
+        safe_tail_pad_ms = max(0, tail_pad_ms)
+        total_duration_ms = max(1, max_voice_end_ms + safe_tail_pad_ms)
+        total_duration_s = total_duration_ms / 1000.0
+
+        joined_voices = "".join(voice_labels)
+        if safe_tail_pad_ms > 0:
+            filter_parts.append(
+                f"{joined_voices}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
+                f"apad=pad_dur={safe_tail_pad_ms / 1000.0:.3f},"
+                f"atrim=0:{total_duration_s:.3f}[voices]"
+            )
+        else:
+            filter_parts.append(
+                f"{joined_voices}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
+                f"atrim=0:{total_duration_s:.3f}[voices]"
+            )
+
+        mix_labels: list[str] = ["[voices]"]
+        next_input_idx = len(turn_tracks)
+
+        if sfx_events:
+            for sfx_idx, (sfx_path, start_ms, gain_db) in enumerate(sfx_events):
+                if not sfx_path.exists():
+                    continue
+                command.extend(["-i", str(sfx_path)])
+                label = f"sfx{sfx_idx}"
+                safe_start_ms = max(0, start_ms)
+                filter_parts.append(
+                    f"[{next_input_idx}:a]aformat=sample_rates=48000:channel_layouts=mono,"
+                    f"volume={gain_db:.1f}dB,adelay={safe_start_ms}|{safe_start_ms}[{label}]"
+                )
+                mix_labels.append(f"[{label}]")
+                next_input_idx += 1
+
+        if bgm_path is not None and bgm_path.exists():
+            command.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
+            fade_out_dur = min(0.45, max(0.05, total_duration_s * 0.2))
+            fade_out_start = max(0.0, total_duration_s - fade_out_dur)
+            filter_parts.append(
+                f"[{next_input_idx}:a]aformat=sample_rates=48000:channel_layouts=mono,"
+                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={min(0.30, total_duration_s * 0.15):.3f},"
+                f"afade=t=out:st={fade_out_start:.3f}:d={fade_out_dur:.3f},"
+                f"volume={bgm_gain_db:.1f}dB[bgm]"
+            )
+            mix_labels.append("[bgm]")
+
+        joined_all = "".join(mix_labels)
+        if len(mix_labels) == 1:
+            filter_parts.append(
+                f"{joined_all}loudnorm=I=-14:TP=-1.0:LRA=11[master]"
+            )
+        else:
+            filter_parts.append(
+                f"{joined_all}amix=inputs={len(mix_labels)}:normalize=0:"
+                "dropout_transition=0:duration=first,"
+                "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
+            )
+
         command.extend(
             [
                 "-filter_complex",

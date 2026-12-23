@@ -184,3 +184,41 @@ def test_writers_room_self_corrects_forbidden_cliche_and_persists_memory() -> No
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
+
+
+def test_writers_room_validator_rejects_long_headline_and_ptbr_calque() -> None:
+    """Rejeita manchete > 76 chars e calques literais em inglês no modo `pt-BR`."""
+    clean_ending = (
+        "Nao e cafe comum e um grao microlote colhido manualmente na montanha "
+        "e eu esqueci a carteira no carro espera."
+    )
+    allowed = {
+        "intelectual": ["neutro", "falando", "desprezo", "chocado"],
+        "ira": ["neutro", "falando", "indignado", "chocado"],
+        "caotico": ["neutro", "falando", "chocado", "desprezo"],
+    }
+
+    long_headline_payload = json.loads(_build_script_json(clean_ending))
+    long_headline_payload["headline_card"] = (
+        "Supermercados vendem vegetais de Natal por um centavo e agricultores "
+        "entram em colapso financeiro imediato"
+    )
+    long_err = WritersRoomController._validate_candidate(
+        raw_json=json.dumps(long_headline_payload, ensure_ascii=False),
+        forbidden_cliches=[],
+        allowed_emotions=allowed,
+        locale="pt-BR",
+    )
+    assert isinstance(long_err, str)
+    assert "max 76" in long_err
+
+    calque_payload = json.loads(_build_script_json(clean_ending))
+    calque_payload["headline_card"] = "Mercado vende vegetais festivos por um centavo"
+    calque_err = WritersRoomController._validate_candidate(
+        raw_json=json.dumps(calque_payload, ensure_ascii=False),
+        forbidden_cliches=[],
+        allowed_emotions=allowed,
+        locale="pt-BR",
+    )
+    assert isinstance(calque_err, str)
+    assert "vegetais festivos" in calque_err

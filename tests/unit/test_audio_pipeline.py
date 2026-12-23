@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.connectors.asr_connector import GroqWhisperASRConnector
 from src.controllers.audio_pipeline_controller import AudioPipelineController
 from src.database import Context, SessionLocal, request_context_var
 from src.engines.alignment_engine import (
@@ -18,6 +19,7 @@ from src.engines.alignment_engine import (
     ScheduledTurn,
     compute_timeline_offsets,
     generate_ass_subtitles,
+    reconcile_words_with_script,
 )
 from src.errors import ExternalProviderUnavailable, ProviderCallError
 from src.models.episode_status import EpisodeStatus
@@ -324,3 +326,70 @@ def test_audio_pipeline_checkpoints_turns_and_resumes_from_cache(tmp_path: Path)
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
+
+
+def test_reconcile_words_with_script_fixes_typos_dropped_and_extra_words() -> None:
+    """Elimina typos do Whisper, restaura palavras omitidas e remove alucinações."""
+    expected = "Supermercados vendem essa revolta do campo é apenas incerteza do consumidor."
+    noisy_asr = [
+        AlignedWord("SPERMERCADOS", 0, 620),
+        AlignedWord("vendem", 620, 900),
+        AlignedWord("tipo", 900, 1020),  # palavra extra alucinada
+        AlignedWord("essa", 1020, 1200),
+        AlignedWord("revolta", 1200, 1550),
+        AlignedWord("do", 1550, 1650),
+        # "campo é apenas" omitidas pelo ASR
+        AlignedWord("incerteza", 2300, 2750),
+        AlignedWord("do", 2750, 2860),
+        AlignedWord("CONCESSÃO", 2860, 3400),
+    ]
+
+    reconciled = reconcile_words_with_script(noisy_asr, expected, duration_ms=3500)
+
+    assert [item.word for item in reconciled] == expected.split()
+    assert reconciled[0].start_ms == 0
+    assert reconciled[0].end_ms == 620
+    assert reconciled[2].start_ms == 1020
+    assert reconciled[-1].end_ms == 3400
+    for idx, item in enumerate(reconciled):
+        assert item.end_ms > item.start_ms
+        if idx > 0:
+            assert item.start_ms >= reconciled[idx - 1].end_ms
+
+
+def test_groq_whisper_connector_reconciles_output_with_expected_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante que `GroqWhisperASRConnector` devolve ortografia canônica do roteiro."""
+    import httpx2
+
+    wav_path = tmp_path / "turn.wav"
+    _write_tone_wav(wav_path, duration_ms=1500)
+
+    class _FakeWhisperResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "words": [
+                    {"word": "Oitimização", "start": 0.0, "end": 0.6},
+                    {"word": "total.", "start": 0.62, "end": 1.2},
+                ]
+            }
+
+    monkeypatch.setattr(httpx2, "post", lambda *args, **kwargs: _FakeWhisperResponse())
+
+    alignment = GroqWhisperASRConnector(api_key="test-key").align_turn(
+        wav_path=wav_path,
+        expected_text="Otimização total.",
+        locale="pt-BR",
+        duration_ms=1500,
+    )
+
+    assert [item.word for item in alignment.words] == ["Otimização", "total."]
+    assert alignment.words[0].start_ms == 0
+    assert alignment.words[1].end_ms == 1200

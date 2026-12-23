@@ -12,6 +12,7 @@ import pytest
 
 from src.connectors.tts_connector import GeminiTTSConnector
 from src.engines.audio_engine import AudioTurnEngine
+from src.engines.sound_design import SUPPORTED_SFX, SoundDesignPack
 from src.errors import ProviderCallError
 
 
@@ -210,3 +211,45 @@ def test_gemini_tts_legacy_model_omits_speech_metadata(
     assert "speechMetadata" not in request_part
     assert "Say ONLY" not in request_part["text"]
     assert "Valuation o caramba!" in request_part["text"]
+
+
+def test_sound_design_pack_generates_and_caches_sfx_and_bgm(tmp_path: Path) -> None:
+    """Valida síntese procedural 48kHz PCM para todos os SFX e loops BGM."""
+    pack = SoundDesignPack(assets_root=tmp_path / "audio")
+
+    for sfx_id in SUPPORTED_SFX:
+        sfx_path = pack.resolve_sfx(sfx_id)
+        assert sfx_path.exists()
+        assert AudioTurnEngine.measure_wav_duration_ms(sfx_path) >= 300
+
+    bgm_path = pack.resolve_bgm("tense_comedic")
+    assert bgm_path.exists()
+    assert AudioTurnEngine.measure_wav_duration_ms(bgm_path) >= 12000
+    assert pack.resolve_bgm("tense_comedic") == bgm_path
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg binary not installed")
+def test_mix_episode_master_includes_sfx_bgm_and_tail_pad(tmp_path: Path) -> None:
+    """Masteriza vozes + SFX + BGM com respiro final exato de 450ms."""
+    turn0 = tmp_path / "t0.wav"
+    turn1 = tmp_path / "t1.wav"
+    _write_sine_wav(turn0, duration_ms=500, sample_rate=48000)
+    _write_sine_wav(turn1, duration_ms=600, sample_rate=48000)
+
+    pack = SoundDesignPack(assets_root=tmp_path / "audio")
+    sfx_path = pack.resolve_sfx("vine_boom")
+    bgm_path = pack.resolve_bgm("upbeat_satire")
+    master_out = tmp_path / "master.wav"
+
+    master_ms = AudioTurnEngine().mix_episode_master(
+        turn_tracks=[(turn0, 0), (turn1, 450)],
+        output_master_path=master_out,
+        sfx_events=[(sfx_path, 450, -10.0)],
+        bgm_path=bgm_path,
+        bgm_gain_db=-23.0,
+        tail_pad_ms=450,
+    )
+
+    assert master_out.exists()
+    # Vozes encerram em 450 + 600 = 1050ms; +450ms tail pad = ~1500ms.
+    assert 1450 <= master_ms <= 1560

@@ -19,7 +19,8 @@ storage/
 renderer/node_modules/
 renderer/out/
 
-# Assets visuais binários (mantidos localmente / volume na VPS)
+# Assets visuais e áudio locais (mantidos localmente / volume na VPS)
 assets/sprites_3d_raw/
 assets/sprites_3d/
 assets/backgrounds/
+assets/audio/

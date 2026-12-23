@@ -18,8 +18,10 @@ from src.engines.alignment_engine import (
     ScheduledTurn,
     compute_timeline_offsets,
     generate_ass_subtitles,
+    reconcile_words_with_script,
 )
 from src.engines.audio_engine import AudioTurnEngine
+from src.engines.sound_design import SoundDesignPack
 from src.errors import (
     EpisodeNotFound,
     ExternalProviderUnavailable,
@@ -58,12 +60,14 @@ class AudioPipelineController(BaseController):
         storage_root: Path = Path("storage"),
         circuit_breaker_config: CircuitBreakerConfig | None = None,
         inter_turn_delay_seconds: float = 0.0,
+        sound_design: SoundDesignPack | None = None,
     ) -> None:
-        """Injeta cascatas de TTS/ASR, engine FFmpeg, storage e pacing opcional."""
+        """Injeta cascatas de TTS/ASR, engine FFmpeg, sound design, storage e pacing."""
         super().__init__(__name__)
         self.tts_providers = tts_providers
         self.asr_providers = asr_providers
         self.audio_engine = audio_engine or AudioTurnEngine()
+        self.sound_design = sound_design or SoundDesignPack()
         self.storage_root = storage_root
         self.cb_config = circuit_breaker_config or load_engine_settings().circuit_breaker
         self.inter_turn_delay_seconds = max(0.0, inter_turn_delay_seconds)
@@ -134,10 +138,24 @@ class AudioPipelineController(BaseController):
             scheduled_turns=scheduled_turns,
             output_ass_path=episode_dir / "subtitles.ass",
         )
+        sfx_events: list[tuple[Path, int, float]] = []
+        for script_turn, scheduled_turn in zip(script.turns, scheduled_turns, strict=True):
+            if script_turn.sfx:
+                sfx_path = self.sound_design.resolve_sfx(script_turn.sfx)
+                sfx_events.append((sfx_path, scheduled_turn.start_ms, -10.0))
+
+        estimated_episode_ms = max((t.end_ms for t in scheduled_turns), default=0)
+        if estimated_episode_ms > 5500:
+            sfx_events.append((self.sound_design.resolve_sfx("card_whoosh"), 4800, -16.0))
+
+        bgm_path = self.sound_design.resolve_bgm(script.bgm_mood)
         master_wav_path = episode_dir / "master.wav"
         master_duration_ms = self.audio_engine.mix_episode_master(
             turn_tracks=[(turn.audio_path, turn.start_ms) for turn in scheduled_turns],
             output_master_path=master_wav_path,
+            sfx_events=sfx_events,
+            bgm_path=bgm_path,
+            tail_pad_ms=450,
         )
 
         episode.tts_provider = chosen_tts_name
@@ -240,7 +258,11 @@ class AudioPipelineController(BaseController):
                 and asset.duration_ms is not None
                 and asset.alignment_json is not None
             ):
-                words = [AlignedWord(**w) for w in asset.alignment_json["words"]]
+                words = reconcile_words_with_script(
+                    asr_words=[AlignedWord(**w) for w in asset.alignment_json["words"]],
+                    expected_text=turn.text,
+                    duration_ms=asset.duration_ms,
+                )
                 records.append(
                     {
                         "turn_index": turn.index,
