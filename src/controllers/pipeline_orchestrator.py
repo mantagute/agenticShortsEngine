@@ -40,6 +40,7 @@ class PipelineOrchestrator(BaseController):
         publish_controller: PublishController,
         storage_root: Path = Path("storage"),
         lease_minutes: int = 15,
+        retry_backoff_seconds: int = 0,
     ) -> None:
         """Injeta todos os controllers de estágio para manter testes 100% determinísticos."""
         super().__init__(__name__)
@@ -50,6 +51,7 @@ class PipelineOrchestrator(BaseController):
         self.publish_controller = publish_controller
         self.storage_root = storage_root
         self.lease_minutes = lease_minutes
+        self.retry_backoff_seconds = retry_backoff_seconds
         self.episode_repository = EpisodeRepository(self.context)
         self.publication_repository = PublicationRepository(self.context)
 
@@ -146,20 +148,25 @@ class PipelineOrchestrator(BaseController):
         return cleanup_expired_episode_dirs(expired_keys, storage_root=self.storage_root)
 
     def _record_episode_failure(self, episode_key: str, error_message: str) -> None:
-        """Incrementa `attempts`, libera lease e move para `FAILED` ao atingir o limite."""
+        """Incrementa `attempts`, aplica backoff ou libera lease e move para `FAILED` no limite."""
         self.session.rollback()
         episode = self.episode_repository.get_by_key(episode_key)
         if episode is None:
             return
 
         episode.attempts += 1
-        episode.lease_until = None
         episode.last_error = error_message[:1000]
         if episode.attempts >= episode.max_attempts:
+            episode.lease_until = None
             self.episode_repository.update_status(
                 episode=episode,
                 new_status_enumerator=EpisodeStatus.FAILED,
                 reason=f"Max attempts ({episode.max_attempts}) reached: {error_message[:180]}",
                 actor="pipeline_worker",
             )
+        elif self.retry_backoff_seconds > 0:
+            delay_seconds = self.retry_backoff_seconds * episode.attempts
+            episode.lease_until = datetime.now(UTC) + timedelta(seconds=delay_seconds)
+        else:
+            episode.lease_until = None
         self.session.commit()

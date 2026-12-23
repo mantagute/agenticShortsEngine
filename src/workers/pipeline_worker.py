@@ -35,7 +35,7 @@ DEFAULT_FEEDS: list[tuple[str, str]] = [
         "cnbc_business",
         "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10001147",
     ),
-    ("yahoo_finance", "https://finance.yahoo.com/news/rssindex"),
+    ("guardian_business", "https://www.theguardian.com/uk/business/rss"),
     (
         "cnbc_finance",
         "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
@@ -77,6 +77,7 @@ def run_single_cycle(enable_curation: bool = True) -> dict[str, object]:
                 public_media_base_url=settings.public_media_base_url,
                 default_privacy=privacy,
             ),
+            retry_backoff_seconds=120,
         )
 
         curated = None

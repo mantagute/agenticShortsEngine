@@ -12,14 +12,14 @@ finops:
 
 circuit_breaker:
   max_consecutive_failures: 3
-  cooldown_minutes: 15
+  cooldown_minutes: 3
 
 llm_chain:
-  - provider: groq
-    model_id: openai/gpt-oss-120b
-    free_tier: true
   - provider: gemini
     model_id: gemini-3.5-flash-lite
+    free_tier: true
+  - provider: groq
+    model_id: openai/gpt-oss-120b
     free_tier: true
   - provider: openrouter
     model_id: meta-llama/llama-3.3-70b-instruct:free
