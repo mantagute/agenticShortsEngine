@@ -215,7 +215,10 @@ def test_gemini_tts_legacy_model_omits_speech_metadata(
 
 def test_sound_design_pack_generates_and_caches_sfx_and_bgm(tmp_path: Path) -> None:
     """Valida síntese procedural 48kHz PCM para todos os SFX e loops BGM."""
-    pack = SoundDesignPack(assets_root=tmp_path / "audio")
+    pack = SoundDesignPack(
+        assets_root=tmp_path / "audio",
+        cache_root=tmp_path / "audio_cache",
+    )
 
     for sfx_id in SUPPORTED_SFX:
         sfx_path = pack.resolve_sfx(sfx_id)
@@ -236,7 +239,10 @@ def test_mix_episode_master_includes_sfx_bgm_and_tail_pad(tmp_path: Path) -> Non
     _write_sine_wav(turn0, duration_ms=500, sample_rate=48000)
     _write_sine_wav(turn1, duration_ms=600, sample_rate=48000)
 
-    pack = SoundDesignPack(assets_root=tmp_path / "audio")
+    pack = SoundDesignPack(
+        assets_root=tmp_path / "audio",
+        cache_root=tmp_path / "audio_cache",
+    )
     sfx_path = pack.resolve_sfx("vine_boom")
     bgm_path = pack.resolve_bgm("upbeat_satire")
     master_out = tmp_path / "master.wav"

@@ -264,9 +264,14 @@ def _synthesize_bgm_loop(preset_key: str) -> list[float]:
 class SoundDesignPack:
     """Resolve arquivos de SFX e BGM locais, gerando WAVs procedurais sob demanda."""
 
-    def __init__(self, assets_root: Path = Path("assets/audio")) -> None:
-        """Define diretório raiz para custom overrides e cache procedural."""
+    def __init__(
+        self,
+        assets_root: Path = Path("assets/audio"),
+        cache_root: Path = Path("storage/audio_cache"),
+    ) -> None:
+        """Lê overrides em `assets_root` (`:ro`-safe) e cacheia WAVs gerados em `cache_root`."""
         self.assets_root = assets_root
+        self.cache_root = cache_root
 
     def _find_custom_file(self, category: str, slug: str) -> Path | None:
         """Procura arquivo customizado (`.wav` ou `.mp3`) fornecido pelo usuário."""
@@ -284,7 +289,7 @@ class SoundDesignPack:
         if custom is not None:
             return custom
 
-        cached = self.assets_root / "sfx" / f"_gen_{slug}.wav"
+        cached = self.cache_root / "sfx" / f"_gen_{slug}.wav"
         if cached.exists():
             return cached
 
@@ -312,7 +317,7 @@ class SoundDesignPack:
         if custom_preset is not None:
             return custom_preset
 
-        cached = self.assets_root / "bgm" / f"_gen_{preset_key}.wav"
+        cached = self.cache_root / "bgm" / f"_gen_{preset_key}.wav"
         if cached.exists():
             return cached
 
