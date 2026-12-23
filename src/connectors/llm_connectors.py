@@ -5,12 +5,24 @@ vivem aqui. Cada connector apenas impõe `TIMEOUT`, envia a requisição HTTP e
 normaliza o payload retornado em `LLMResponse`.
 """
 
+import re
+
 import httpx2
 
 from src.errors import ProviderCallError
 from src.ports import LLMResponse
 
 DEFAULT_HTTP_TIMEOUT = httpx2.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0)
+GROQ_MAX_COMPLETION_TOKENS = 4096
+
+
+def _extract_json_text(raw_content: str) -> str:
+    """Remove espaços extras e eventuais cercas Markdown ```json ... ```."""
+    cleaned = raw_content.strip()
+    fence_match = re.match(r"^```(?:json)?\s*(.*?)\s*```$", cleaned, flags=re.DOTALL)
+    if fence_match is not None:
+        return fence_match.group(1).strip()
+    return cleaned
 
 class GeminiLLMConnector:
     """Connector REST para a API gratuita do Google AI Studio (Gemini)."""
@@ -112,14 +124,14 @@ class OpenAICompatibleLLMConnector:
         user_prompt: str,
         temperature: float = 0.7,
     ) -> LLMResponse:
-        """Invoca `/chat/completions` exigindo `response_format: json_object`."""
+        """Invoca `/chat/completions` exigindo JSON (com fallback para `json_validate_failed`)."""
         endpoint_url = f"{self.base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
             **self.extra_headers,
         }
-        request_body = {
+        request_body: dict[str, object] = {
             "model": self.model_id,
             "temperature": temperature,
             "response_format": {"type": "json_object"},
@@ -128,6 +140,59 @@ class OpenAICompatibleLLMConnector:
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if self.provider_name == "groq":
+            request_body["max_completion_tokens"] = GROQ_MAX_COMPLETION_TOKENS
+        if self.model_id.startswith("openai/gpt-oss"):
+            request_body["reasoning_effort"] = "low"
+
+        try:
+            response = self._post_chat_completion(endpoint_url, headers, request_body)
+        except ProviderCallError as first_error:
+            if (
+                first_error.status_code == 400
+                and "json_validate_failed" in str(first_error)
+                and "response_format" in request_body
+            ):
+                fallback_body = {
+                    key: value for key, value in request_body.items() if key != "response_format"
+                }
+                response = self._post_chat_completion(endpoint_url, headers, fallback_body)
+            else:
+                raise
+
+        payload = response.json()
+        try:
+            raw_content = payload["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as parse_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message="Unexpected OpenAI-compatible response payload structure.",
+            ) from parse_error
+
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message="OpenAI-compatible provider returned empty content.",
+            )
+
+        content_text = _extract_json_text(raw_content)
+        usage = payload.get("usage", {})
+        return LLMResponse(
+            content=content_text,
+            provider_name=self.provider_name,
+            model_id=self.model_id,
+            input_tokens=int(usage.get("prompt_tokens", 0)),
+            output_tokens=int(usage.get("completion_tokens", 0)),
+            cost_micros=0,
+        )
+
+    def _post_chat_completion(
+        self,
+        endpoint_url: str,
+        headers: dict[str, str],
+        request_body: dict[str, object],
+    ) -> httpx2.Response:
+        """Executa o POST HTTP e normaliza erros de status/transporte em `ProviderCallError`."""
         try:
             response = httpx2.post(
                 endpoint_url,
@@ -136,6 +201,7 @@ class OpenAICompatibleLLMConnector:
                 timeout=self.timeout,
             )
             response.raise_for_status()
+            return response
         except httpx2.HTTPStatusError as http_error:
             status_code = http_error.response.status_code
             raise ProviderCallError(
@@ -149,22 +215,3 @@ class OpenAICompatibleLLMConnector:
                 provider_name=self.provider_name,
                 message=str(transport_error),
             ) from transport_error
-
-        payload = response.json()
-        try:
-            content_text = payload["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as parse_error:
-            raise ProviderCallError(
-                provider_name=self.provider_name,
-                message="Unexpected OpenAI-compatible response payload structure.",
-            ) from parse_error
-
-        usage = payload.get("usage", {})
-        return LLMResponse(
-            content=content_text,
-            provider_name=self.provider_name,
-            model_id=self.model_id,
-            input_tokens=int(usage.get("prompt_tokens", 0)),
-            output_tokens=int(usage.get("completion_tokens", 0)),
-            cost_micros=0,
-        )
