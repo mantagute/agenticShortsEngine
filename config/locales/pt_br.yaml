@@ -2,7 +2,7 @@ locale: pt-BR
 language_name: "Português do Brasil"
 timezone: "America/Sao_Paulo"
 publish_hours_local: [12, 19]
-cultural_context: "Cotidiano brasileiro urbano: boletos, CLT vs PJ, Faria Lima, transporte publico, cafe caro, memes atuais."
+cultural_context: "Portugues brasileiro falado de verdade numa mesa de bar ou cafe: ironia rapida, oralidade natural e transcreation (nunca traducao literal do ingles como 'legumes festivos' ou 'amor de marca'). So use referencias brasileiras (Pix, feira, chefe, CLT/PJ, Faria Lima) quando encaixarem organicamente no tema da noticia."
 forbidden_cliches:
   - "No final das contas"
   - "A verdade e uma so"
