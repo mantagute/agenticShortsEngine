@@ -26,7 +26,7 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v3"
+PROMPT_VERSION = "writers_room_v3.1"
 MAX_VALIDATION_RETRIES = 3
 
 class WritersRoomController(BaseController):
@@ -193,6 +193,14 @@ class WritersRoomController(BaseController):
             "language as 3 witty friends reacting to the NEWS — NOT hostile enemies trading "
             "insults. All 3 speakers (intelectual, ira, caotico) must speak.\n"
             "COMEDY & SUBSTANCE RULES:\n"
+            "- Turn 0 MUST name the concrete news fact in plain spoken language (never abstract "
+            "buzzwords or vague openers).\n"
+            "- Alternate speakers on EVERY turn (NEVER two consecutive turns by the same "
+            "speaker).\n"
+            "- Write natural spoken bar-table dialogue (punchy, rhythmic, real Brazilian "
+            "Portuguese / American English) — ban slide-deck/essay prose, ban awkward "
+            "untranslated English chunks in Portuguese (like 'o shopping capabilities'), and "
+            "avoid repeating crutch words (like 'boleto') across multiple turns.\n"
             "- Target the news and flawed logic so viewers learn real facts and laugh at each "
             "character's lens.\n"
             "- Use each other's friendly display_name naturally (2-3 times) instead of generic "
@@ -245,7 +253,7 @@ class WritersRoomController(BaseController):
             "3. Write 8 or 9 turns with 16-19 words each so total words across turns.text "
             "lands around 140 (strictly between 120 and 160, max 22 words per turn).\n"
             "4. All 3 speakers (intelectual, ira, caotico) MUST speak using ONLY their "
-            "allowed_emotions from CONTEXT.\n"
+            "allowed_emotions from CONTEXT, strictly alternating speakers on every turn.\n"
             "5. reaction_cutaway MUST be null or {\"speaker\", \"emotion\", \"duration_ms\"}.\n"
             "6. Include at least 2 turns (index >= 1) with interrupt_prev_ms between 120 "
             "and 240, and 1 or 2 non-null reaction_cutaway moments.\n"
@@ -257,6 +265,10 @@ class WritersRoomController(BaseController):
             "mid-debate pivot hook or the final punchline). NEVER let any speaker say their own "
             "display_name or anything in their NEVER_call_yourself list. Keep JSON speaker "
             "values strictly 'intelectual', 'ira', or 'caotico'.\n"
+            "9. Turn 0 MUST state the concrete news fact plainly (no vague buzzwords). NEVER "
+            "allow two consecutive turns by the same speaker. Keep dialogue crisp and spoken "
+            "(no corporate essay fluff, no broken English-in-Portuguese calques like "
+            "'o shopping capabilities', no repeating crutch words like 'boleto').\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 

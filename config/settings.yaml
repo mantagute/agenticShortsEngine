@@ -15,11 +15,11 @@ circuit_breaker:
   cooldown_minutes: 15
 
 llm_chain:
-  - provider: gemini
-    model_id:  gemini-3.5-flash-lite
-    free_tier: true
   - provider: groq
     model_id: openai/gpt-oss-120b
+    free_tier: true
+  - provider: gemini
+    model_id: gemini-3.5-flash-lite
     free_tier: true
   - provider: openrouter
     model_id: meta-llama/llama-3.3-70b-instruct:free

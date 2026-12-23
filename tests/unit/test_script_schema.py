@@ -251,3 +251,18 @@ def test_excessive_roast_nicknames_are_rejected() -> None:
     roast_errors = excessive_script.find_excessive_roasts(roasts)
     assert len(roast_errors) == 1
     assert "3 > max 2" in roast_errors[0]
+
+
+def test_consecutive_same_speaker_is_rejected() -> None:
+    """Bloqueia dois turnos seguidos pelo mesmo personagem (trava de ping-pong)."""
+    turns = _build_valid_turns()
+    turns[2]["speaker"] = turns[1]["speaker"]
+
+    with pytest.raises(ValidationError, match="repeats speaker"):
+        EpisodeScriptSchema.model_validate(
+            {
+                "headline_card": "Empresa corta vagas junior por causa de IA",
+                "bgm_mood": "tense_comedic",
+                "turns": turns,
+            }
+        )

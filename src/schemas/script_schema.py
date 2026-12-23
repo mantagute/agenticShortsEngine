@@ -122,6 +122,15 @@ class EpisodeScriptSchema(BaseModel):
             missing_list = ", ".join(sorted(missing_speakers))
             raise ValueError(f"All 3 cast members must speak; missing: {missing_list}.")
 
+        for expected_index in range(1, len(self.turns)):
+            turn = self.turns[expected_index]
+            if turn.speaker == self.turns[expected_index - 1].speaker:
+                raise ValueError(
+                    f"Turn {turn.index} repeats speaker '{turn.speaker}' consecutively; "
+                    "alternate speakers on every turn (never two turns in a row by the "
+                    "same speaker)."
+                )
+
         active_interruptions = sum(
             1 for turn in self.turns[1:] if turn.interrupt_prev_ms >= 80
         )
