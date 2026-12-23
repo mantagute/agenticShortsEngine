@@ -26,8 +26,47 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v3.1"
+PROMPT_VERSION = "writers_room_v4"
 MAX_VALIDATION_RETRIES = 3
+
+GOLD_FEW_SHOT_BY_LOCALE: dict[str, str] = {
+    "pt-BR": (
+        "[0] ira: Uma rede de cafeterias começou a cobrar taxa extra de vinte reais por hora "
+        "pra quem abre o notebook.\n"
+        "[1] intelectual: Cobrar pelo assento não é abuso, Sol. Eles só estão monetizando o "
+        "metro quadrado ocioso com inteligência.\n"
+        "[2] ira: Monetizando o metro quadrado, Enzo? O sujeito já pagou vinte e cinco reais "
+        "num café que esfriou.\n"
+        "[3] caotico: E ainda tem que pedir licença pra usar a tomada como se estivesse "
+        "roubando energia do vizinho.\n"
+        "[4] intelectual: Viu? O mercado filtra quem gera valor. Quem reclama da taxa devia "
+        "faturar mais por hora sentada.\n"
+        "[5] ira: Beleza, coach de LinkedIn. Então quem trabalha lá em pé no balcão ganha "
+        "desconto ou paga aluguel?\n"
+        "[6] intelectual: Em pé não ocupa cadeira, então a produtividade sobe e o giro de mesa "
+        "melhora imediatamente.\n"
+        "[7] caotico: Show, amanhã eu vou lá com um notebook desligado só pra ocupar a mesa "
+        "e pedir água."
+    ),
+    "en-US": (
+        "[0] ira: A coffee chain just started charging ten bucks an hour if you open a "
+        "laptop at their tables.\n"
+        "[1] intelectual: That is not greed, River. They are just pricing idle square "
+        "footage like any smart business.\n"
+        "[2] ira: Pricing square footage, Brad? People already paid nine dollars for a "
+        "lukewarm latte in a paper cup.\n"
+        "[3] caotico: And they still guard the wall outlets like you are siphoning "
+        "electricity straight off the grid.\n"
+        "[4] intelectual: Exactly, scarcity filters signal. If ten bucks hurts your margin, "
+        "raise your hourly rate first.\n"
+        "[5] ira: Sure, LinkedIn lunatic. So if I answer emails standing at the counter, "
+        "do I get equity?\n"
+        "[6] intelectual: Standing frees the chair, speeds up table turnover, and doubles "
+        "revenue per foot every single morning.\n"
+        "[7] caotico: Great, tomorrow I am bringing a dead laptop and ordering tap water "
+        "just to ruin their spreadsheet."
+    ),
+}
 
 class WritersRoomController(BaseController):
     """Orquestra a geração e validação neuro-simbólica do roteiro de um episódio."""
@@ -153,26 +192,25 @@ class WritersRoomController(BaseController):
         return json.dumps(payload, ensure_ascii=False)
 
     def _run_beat_sheet_step(self, episode: Episode, context_block: str) -> LLMResponse:
-        """Passo 1 (Prompt Chaining): estrutura dramática em 4 batidas ancorada nos fatos."""
+        """Passo 1 (Prompt Chaining): escada única de diálogo encadeado nos fatos."""
         system_prompt = (
             "You are the Head Writer of a smart satirical debate show starring 3 witty friends "
             "(intelectual, ira, caotico). Build a JSON beat sheet grounded strictly in "
             "verified_facts. Never repeat hooks from episodic_memory.\n"
-            "Follow this 4-beat comedic escalation blueprint:\n"
-            "1. factual_hook (turns 0-1): drop the concrete news fact immediately so viewers "
-            "understand what happened in 5 seconds (no profanity, no random insults).\n"
-            "2. substantive_clash (turns 2-4): intelectual makes a genuinely plausible (yet "
-            "smug) efficiency/market point; ira counters with concrete human/cost-of-living "
-            "reality from verified_facts. Both must have a kernel of truth so viewers learn "
-            "something real and debate in comments.\n"
-            "3. wildcard_pivot_hook (turns 5-6): caotico derails the serious debate with absurdly "
-            "practical, brutally honest everyday logic — great spot for 1 sharp playful tease "
-            "(retention hook in the middle).\n"
-            "4. ironic_blackout (turns 7-8): sharp hard-cut comedic punchline exposing hypocrisy "
-            "or unexpected agreement — optionally landing a final playful callback/tease "
-            "(no moral lesson, no empty yelling).\n"
-            "Return JSON with keys: headline_card, bgm_mood, factual_hook, substantive_clash, "
-            "wildcard_pivot_hook, ironic_blackout."
+            "Plan ONE single, cohesive, escalating conversation (NOT disconnected jokes):\n"
+            "1. single_thread_premise: the concrete news fact stated plainly in Turn 0 so "
+            "viewers understand what happened in 5 seconds (no profanity, no vague buzzwords).\n"
+            "2. play_it_straight_angle: how intelectual genuinely believes and defends the "
+            "corporate/market spin with a straight face (never admitting wrongdoing).\n"
+            "3. relay_chain: ordered list of 8-9 beats where EACH beat explicitly states the "
+            "exact word or claim from the PREVIOUS turn that it echoes, complements, twists, "
+            "or mocks (Yes, And / callback relay — zero random side-topics).\n"
+            "4. mid_tease_hook: where ONE playful teasing nickname lands mid-conversation "
+            "attached directly to the point being argued.\n"
+            "5. callback_blackout: sharp hard-cut comedic punchline that directly pays off an "
+            "earlier claim from the same thread (no moral lesson, no topic jump).\n"
+            "Return JSON with keys: headline_card, bgm_mood, single_thread_premise, "
+            "play_it_straight_angle, relay_chain, mid_tease_hook, callback_blackout."
         )
         return self.llm_chain.generate_json(
             system_prompt=system_prompt,
@@ -187,30 +225,43 @@ class WritersRoomController(BaseController):
         context_block: str,
         beat_sheet_json: str,
     ) -> LLMResponse:
-        """Passo 2 (Prompt Chaining): escreve o diálogo bruto com substância e humor."""
+        """Passo 2 (Prompt Chaining): diálogo encadeado com few-shot e Play It Straight."""
+        gold_example = GOLD_FEW_SHOT_BY_LOCALE.get(
+            episode.locale,
+            GOLD_FEW_SHOT_BY_LOCALE["en-US"],
+        )
         system_prompt = (
             "You are the Dialogue Writer. Write a fast-paced 8 or 9 turn debate in the target "
-            "language as 3 witty friends reacting to the NEWS — NOT hostile enemies trading "
-            "insults. All 3 speakers (intelectual, ira, caotico) must speak.\n"
-            "COMEDY & SUBSTANCE RULES:\n"
-            "- Turn 0 MUST name the concrete news fact in plain spoken language (never abstract "
-            "buzzwords or vague openers).\n"
-            "- Alternate speakers on EVERY turn (NEVER two consecutive turns by the same "
+            "language as 3 witty friends actually LISTENING to each other at a table — NOT "
+            "8 isolated tweets. All 3 speakers (intelectual, ira, caotico) must speak.\n"
+            "HARD COMEDY & CONTINUITY RULES:\n"
+            "1. CONVERSATIONAL RELAY: Every turn i >= 1 MUST directly reply to, quote/twist, "
+            "complement, or mock a concrete word or claim from turn i - 1. NEVER drop unrelated "
+            "side-topics (like random bills/taxes nobody brought up) and NEVER ignore what the "
+            "previous speaker just said.\n"
+            "2. PLAY IT STRAIGHT: intelectual MUST genuinely believe their corporate/market "
+            "spin — NEVER break character by calling their own side 'sem ética', 'unethical', "
+            "or a 'scam'. The comedy comes from their straight-faced confidence.\n"
+            "3. ESCALATING SINGLE THREAD: Build ONE unified comedic situation across all 8-9 "
+            "turns that culminates in a sharp callback blackout paying off an earlier claim.\n"
+            "4. Turn 0 MUST name the concrete news fact in plain spoken language (never "
+            "abstract buzzwords or vague openers).\n"
+            "5. Alternate speakers on EVERY turn (NEVER two consecutive turns by the same "
             "speaker).\n"
-            "- Write natural spoken bar-table dialogue (punchy, rhythmic, real Brazilian "
+            "6. Write natural spoken bar-table dialogue (punchy, rhythmic, real Brazilian "
             "Portuguese / American English) — ban slide-deck/essay prose, ban awkward "
             "untranslated English chunks in Portuguese (like 'o shopping capabilities'), and "
             "avoid repeating crutch words (like 'boleto') across multiple turns.\n"
-            "- Target the news and flawed logic so viewers learn real facts and laugh at each "
-            "character's lens.\n"
-            "- Use each other's friendly display_name naturally (2-3 times) instead of generic "
-            "'você'/'you'.\n"
-            "- Use at most 1 or 2 playful teasing nicknames across the ENTIRE script, placed "
-            "strategically as a mid-debate pivot hook or finale punchline (NEVER every turn).\n"
-            "- Follow addressing_and_teasing_guide STRICTLY: NEVER let a speaker say their own "
-            "display_name or anything inside their NEVER_call_yourself list.\n"
-            "- Keep the JSON speaker field strictly 'intelectual', 'ira', or 'caotico'. Aim for "
-            "16-19 words per turn (~140 total words). Return JSON."
+            "7. Use each other's friendly display_name naturally (2-3 times) instead of "
+            "generic 'você'/'you'. Use at most 1 or 2 playful teasing nicknames across the "
+            "ENTIRE script, placed strategically as a mid-debate pivot hook or finale "
+            "punchline. Follow addressing_and_teasing_guide STRICTLY: NEVER let a speaker say "
+            "their own display_name or anything inside their NEVER_call_yourself list.\n"
+            "8. Keep the JSON speaker field strictly 'intelectual', 'ira', or 'caotico'. Aim "
+            "for 16-19 words per turn (~140 total words). Return JSON.\n\n"
+            "GOLD_RHYTHM_EXAMPLE (copy ONLY the conversational relay, continuity, and spoken "
+            "rhythm — NEVER reuse its topic or jokes):\n"
+            f"{gold_example}"
         )
         user_prompt = f"CONTEXT:\n{context_block}\n\nBEAT_SHEET:\n{beat_sheet_json}"
         return self.llm_chain.generate_json(
@@ -269,6 +320,12 @@ class WritersRoomController(BaseController):
             "allow two consecutive turns by the same speaker. Keep dialogue crisp and spoken "
             "(no corporate essay fluff, no broken English-in-Portuguese calques like "
             "'o shopping capabilities', no repeating crutch words like 'boleto').\n"
+            "10. Conversational Continuity & Character Integrity: audit EVERY adjacent pair "
+            "(turn[i-1], turn[i]) to confirm turn[i] directly echoes, complements, twists, "
+            "or mocks a concrete word or claim from turn[i-1]. Rewrite ANY isolated tweet-like "
+            "non-sequitur (e.g. random unrelated bills/taxes) or broken-persona line (e.g. "
+            "intelectual admitting their own side is 'sem ética' / 'unethical' / 'scam') so "
+            "the whole script reads like ONE tight, seamless, escalating table banter.\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 

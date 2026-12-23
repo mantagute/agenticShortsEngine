@@ -81,3 +81,54 @@ def test_curator_creates_qualified_topic_and_spawns_both_locale_episodes() -> No
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
+
+
+def test_interleave_by_source_balances_business_finance_and_tech() -> None:
+    """Garante alternância round-robin entre fontes de negócios, finanças e tech."""
+    now = datetime.now(UTC)
+    items = [
+        RawFeedItem(
+            source_name="bbc_business",
+            title="Biz 1",
+            summary="Summary biz 1",
+            url="https://example.com/biz-1",
+            published_at=now,
+        ),
+        RawFeedItem(
+            source_name="bbc_business",
+            title="Biz 2",
+            summary="Summary biz 2",
+            url="https://example.com/biz-2",
+            published_at=now,
+        ),
+        RawFeedItem(
+            source_name="yahoo_finance",
+            title="Fin 1",
+            summary="Summary fin 1",
+            url="https://example.com/fin-1",
+            published_at=now,
+        ),
+        RawFeedItem(
+            source_name="yahoo_finance",
+            title="Fin 2",
+            summary="Summary fin 2",
+            url="https://example.com/fin-2",
+            published_at=now,
+        ),
+        RawFeedItem(
+            source_name="techcrunch",
+            title="Tech 1",
+            summary="Summary tech 1",
+            url="https://example.com/tech-1",
+            published_at=now,
+        ),
+    ]
+
+    interleaved = CuratorController._interleave_by_source(items)
+    assert [item.title for item in interleaved] == [
+        "Biz 1",
+        "Fin 1",
+        "Tech 1",
+        "Biz 2",
+        "Fin 2",
+    ]

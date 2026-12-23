@@ -30,9 +30,18 @@ from src.utils.config_loader import load_engine_settings
 from src.utils.logger import get_logger
 
 DEFAULT_FEEDS: list[tuple[str, str]] = [
-    ("hackernews", "https://hnrss.org/frontpage"),
-    ("techcrunch", "https://techcrunch.com/feed/"),
+    ("bbc_business", "https://feeds.bbci.co.uk/news/business/rss.xml"),
+    (
+        "cnbc_business",
+        "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10001147",
+    ),
+    ("yahoo_finance", "https://finance.yahoo.com/news/rssindex"),
+    (
+        "cnbc_finance",
+        "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
+    ),
     ("theverge", "https://www.theverge.com/rss/index.xml"),
+    ("techcrunch", "https://techcrunch.com/feed/"),
 ]
 
 BASE_POLL_SECONDS = 30.0

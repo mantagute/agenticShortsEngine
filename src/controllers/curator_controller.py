@@ -22,7 +22,7 @@ from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.topic_repository import TopicRepository
 from src.schemas.topic_schema import PostTopicSchema
 
-MAX_CURATOR_CANDIDATES = 12
+MAX_CURATOR_CANDIDATES = 18
 MAX_TOPIC_AGE_HOURS = 36
 MINIMUM_BRAND_SAFETY = Decimal("0.70")
 
@@ -67,8 +67,16 @@ class CuratorController(BaseController):
                 translation="Nenhuma pauta fresca e inédita restou após a pré-filtragem.",
             )
 
-        shortlist = fresh_unique[:MAX_CURATOR_CANDIDATES]
-        selected_schema = self._select_best_topic_via_llm(shortlist)
+        shortlist = self._interleave_by_source(fresh_unique)[:MAX_CURATOR_CANDIDATES]
+        recent_topic_titles = [
+            topic.title
+            for topic in self.topic_repository.list_paginated(
+                status_enumerator=None,
+                limit=5,
+                page=1,
+            )
+        ]
+        selected_schema = self._select_best_topic_via_llm(shortlist, recent_topic_titles)
 
         if selected_schema.brand_safety_score < MINIMUM_BRAND_SAFETY:
             raise TopicExpiredOrUnsafe(
@@ -121,11 +129,37 @@ class CuratorController(BaseController):
             known_fingerprints.add(fingerprint)
         return accepted
 
-    def _select_best_topic_via_llm(self, shortlist: list[RawFeedItem]) -> PostTopicSchema:
+    @staticmethod
+    def _interleave_by_source(items: list[RawFeedItem]) -> list[RawFeedItem]:
+        """Alterna itens por fonte (round-robin) para equilibrar negócios, finanças e tech."""
+        buckets: dict[str, list[RawFeedItem]] = {}
+        for item in items:
+            buckets.setdefault(item.source_name, []).append(item)
+
+        interleaved: list[RawFeedItem] = []
+        source_lists = list(buckets.values())
+        depth = 0
+        while True:
+            added_in_round = False
+            for bucket in source_lists:
+                if depth < len(bucket):
+                    interleaved.append(bucket[depth])
+                    added_in_round = True
+            if not added_in_round:
+                break
+            depth += 1
+        return interleaved
+
+    def _select_best_topic_via_llm(
+        self,
+        shortlist: list[RawFeedItem],
+        recent_topic_titles: list[str] | None = None,
+    ) -> PostTopicSchema:
         """Pede ao LLM para ranquear o melhor conflito satírico e valida o contrato."""
         numbered = [
             {
                 "candidate_index": idx,
+                "source": item.source_name,
                 "title": item.title,
                 "summary": item.summary,
                 "url": item.url,
@@ -133,16 +167,24 @@ class CuratorController(BaseController):
             for idx, item in enumerate(shortlist)
         ]
         system_prompt = (
-            "You are the Editorial Curator of a satirical debate show featuring an arrogant "
-            "Tech/Finance Bro, a furious Social Activist, and a chaotic Gen-Z survivor. "
-            "Pick ONE candidate_index with highest debate friction and strong brand safety "
-            "(avoid tragedies/violence/hate). Return JSON with keys: candidate_index, title, "
-            "summary (min 25 chars), verified_facts (list of 1-4 factual strings from the item), "
+            "You are the Editorial Curator of a satirical debate show covering Business, "
+            "Personal Finance, Economy, Corporate/Work Culture, Consumer Trends, and Tech — "
+            "starring a smug Finance/Tech Bro, a sharp Cost-of-Living Sarcastic Critic, and "
+            "a pragmatic everyday survivor. Pick ONE candidate_index with highest debate "
+            "friction and strong brand safety (avoid tragedies/violence/hate). DIVERSITY RULE: "
+            "check `recent_topics_avoid_repeating_theme`; if recent topics already covered AI, "
+            "strongly prefer a compelling non-AI Business, Finance, Economy, Consumer, or "
+            "Workplace story instead. Return JSON with keys: candidate_index, title, summary "
+            "(min 25 chars), verified_facts (list of 1-4 factual strings from the item), "
             "brand_safety_score (0.75-1.0), friction_score (0.0-1.0), global_appeal (bool)."
         )
+        user_payload = {
+            "recent_topics_avoid_repeating_theme": recent_topic_titles or [],
+            "candidates": numbered,
+        }
         llm_response = self.llm_chain.generate_json(
             system_prompt=system_prompt,
-            user_prompt=json.dumps({"candidates": numbered}, ensure_ascii=False),
+            user_prompt=json.dumps(user_payload, ensure_ascii=False),
             temperature=0.3,
         )
         parsed = json.loads(llm_response.content)
