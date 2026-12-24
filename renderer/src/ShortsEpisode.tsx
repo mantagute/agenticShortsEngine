@@ -62,7 +62,7 @@ export const ShortsEpisode: React.FC<RenderEpisodeProps> = (props) => {
           bottom: 0,
           left: 0,
           right: 0,
-          height: 495,
+          height: 530,
           zIndex: 10,
           background: "linear-gradient(to bottom, #100D12 0%, #08080C 100%)",
           boxShadow: "0 -14px 36px rgba(15, 23, 42, 0.22)",

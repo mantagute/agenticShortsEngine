@@ -63,6 +63,7 @@ services:
       target: worker
     container_name: ase-pipeline-worker
     profiles: ["prod"]
+    init: true
     restart: unless-stopped
     env_file:
       - .env

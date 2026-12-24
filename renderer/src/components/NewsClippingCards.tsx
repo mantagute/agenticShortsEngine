@@ -52,7 +52,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
     <div
       style={{
         position: "absolute",
-        top: 108,
+        top: 94,
         left: 56,
         right: 56,
         zIndex: 25,
@@ -92,6 +92,8 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
             style={{
               fontSize: 22,
               fontWeight: 800,
+              letterSpacing: 0.8,
+              textTransform: "uppercase",
               color: "#0F172A",
               whiteSpace: "nowrap",
             }}
@@ -134,7 +136,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
           src={staticFile(previewImageFile)}
           style={{
             width: "100%",
-            height: 245,
+            height: 225,
             objectFit: "cover",
             objectPosition: "50% 20%",
             borderRadius: 14,

@@ -42,6 +42,14 @@ def test_extract_domain_and_site_name_handles_known_and_custom_urls() -> None:
         "meu-blog-tech.io",
         "Meu Blog Tech",
     )
+    assert extract_domain_and_site_name("https://www.bbc.co.uk/news/articles/123") == (
+        "bbc.co.uk",
+        "BBC News",
+    )
+    assert extract_domain_and_site_name("https://www.cnbc.com/2026/12/22/story.html") == (
+        "cnbc.com",
+        "CNBC",
+    )
     assert extract_domain_and_site_name(None) == ("portal.news", "Portal News")
 
 

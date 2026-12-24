@@ -22,7 +22,7 @@ type HeadlineCardProps = {
 };
 
 /**
- * Alterna entre o print hero (`0–5,2s`) e o banner compacto fixo (`4,8s+`).
+ * Alterna sequencialmente entre o print hero (`0–4,9s`) e o banner compacto fixo (`4,9s+`) sem sobreposição.
  *
  * @param props Manchete, idioma e metadados opcionais do portal de origem.
  */
@@ -47,8 +47,14 @@ export const HeadlineCard: React.FC<HeadlineCardProps> = ({
 
   const heroEndFrame = Math.round(TIMING_CONSTANTS.headlineDurationSeconds * fps);
   const heroFadeStartFrame = Math.round(TIMING_CONSTANTS.headlineFadeStartSeconds * fps);
-  const pinnedFadeStartFrame = Math.round(4.8 * fps);
-  const pinnedFadeEndFrame = Math.round(5.2 * fps);
+  const pinnedFadeStartFrame = Math.max(
+    heroEndFrame,
+    Math.round(TIMING_CONSTANTS.pinnedFadeStartSeconds * fps),
+  );
+  const pinnedFadeEndFrame = Math.max(
+    pinnedFadeStartFrame + 1,
+    Math.round(TIMING_CONSTANTS.pinnedFadeEndSeconds * fps),
+  );
 
   const heroOpacity = interpolate(
     frame,
@@ -61,7 +67,14 @@ export const HeadlineCard: React.FC<HeadlineCardProps> = ({
     fps,
     config: { damping: 16, stiffness: 140, mass: 0.9 },
   });
-  const heroTranslateY = interpolate(heroSlideSpring, [0, 1], [-48, 0]);
+  const heroEnterY = interpolate(heroSlideSpring, [0, 1], [-48, 0]);
+  const heroExitY = interpolate(
+    frame,
+    [heroFadeStartFrame, heroEndFrame],
+    [0, -18],
+    { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+  );
+  const heroTranslateY = heroEnterY + heroExitY;
   const highlightSpring = spring({
     frame: Math.max(0, frame - 8),
     fps,
@@ -78,7 +91,7 @@ export const HeadlineCard: React.FC<HeadlineCardProps> = ({
 
   return (
     <>
-      {frame <= heroEndFrame ? (
+      {frame < heroEndFrame ? (
         <HeroNewsClipping
           sourceName={sourceName}
           sourceDomain={sourceDomain}

@@ -88,7 +88,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
       <div
         style={{
           position: "absolute",
-          bottom: 440,
+          bottom: 475,
           display: "flex",
           flexDirection: "row",
           justifyContent: "center",
@@ -123,8 +123,8 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
             <div
               key={speakerId}
               style={{
-                marginLeft: -100,
-                marginRight: -100,
+                marginLeft: -125,
+                marginRight: -125,
                 zIndex: isSpotlight ? 5 : 2,
                 transformOrigin: "50% 100%",
                 transform: `translateY(${vocalBouncePx}px) scale(${memberScale}) scaleY(${blinkScaleY})`,

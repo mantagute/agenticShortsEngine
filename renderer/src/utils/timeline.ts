@@ -165,13 +165,13 @@ export function buildSpriteAssetPath(
  * Deslocamento horizontal (em px locais antes do `scale`) para centralizar cada
  * personagem do trio em `x = 540px`.
  *
- * Cada slot da bancada ocupa `680 - 100 - 100 = 480px` de pitch horizontal, logo os
- * centros ficam em `-480` (`intelectual`), `0` (`ira`) e `+480` (`caotico`).
+ * Cada slot da bancada ocupa `680 - 125 - 125 = 430px` de pitch horizontal, logo os
+ * centros ficam em `-430` (`intelectual`), `0` (`ira`) e `+430` (`caotico`).
  */
 export const SPEAKER_CENTER_PAN_X: Record<SpeakerId, number> = {
-  intelectual: 480,
+  intelectual: 430,
   ira: 0,
-  caotico: -480,
+  caotico: -430,
 };
 
 /**
@@ -213,7 +213,7 @@ export function computeCameraTransform(
   }
 
   return {
-    scale: 0.88,
+    scale: 0.96,
     panX: 0,
   };
 }

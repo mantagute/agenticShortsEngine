@@ -40,10 +40,14 @@ export const FONT_STACKS = {
 
 /** Constantes de temporização visual sincronizadas com o fluxo de retenção em Shorts. */
 export const TIMING_CONSTANTS = {
-  /** Duração total de exibição do recorte de notícia hero (`0–5,2s`). */
-  headlineDurationSeconds: 5.2,
-  /** Instante em que o fade-out suave do recorte de notícia inicia (`4,6s`). */
-  headlineFadeStartSeconds: 4.6,
+  /** Duração total de exibição do recorte de notícia hero (`0–4,9s`). */
+  headlineDurationSeconds: 4.9,
+  /** Instante em que o fade-out suave do recorte de notícia inicia (`4,5s`). */
+  headlineFadeStartSeconds: 4.5,
+  /** Instante em que o banner compacto fixo inicia o fade-in (`4,9s`, sem sobrepor o hero). */
+  pinnedFadeStartSeconds: 4.9,
+  /** Instante em que o banner compacto fixo atinge opacidade total (`5,25s`). */
+  pinnedFadeEndSeconds: 5.25,
   /** Duração do micro tremor de câmera em turnos com SFX de impacto (`240ms`). */
   impactShakeDurationMs: 240,
   /** Quantidade máxima de palavras exibidas simultaneamente por bloco karaokê. */

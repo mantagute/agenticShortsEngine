@@ -58,7 +58,7 @@ export const KaraokeSubtitles: React.FC<KaraokeSubtitlesProps> = ({
     <div
       style={{
         position: "absolute",
-        top: 1456,
+        top: 1422,
         left: 84,
         right: 84,
         zIndex: 20,
