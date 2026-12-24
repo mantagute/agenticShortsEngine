@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     instagram_us_account_id: str | None = Field(default=None, alias="INSTAGRAM_US_ACCOUNT_ID")
     instagram_us_access_token: str | None = Field(default=None, alias="INSTAGRAM_US_ACCESS_TOKEN")
     public_media_base_url: str | None = Field(default=None, alias="PUBLIC_MEDIA_BASE_URL")
+    r2_account_id: str | None = Field(default=None, alias="R2_ACCOUNT_ID")
+    r2_access_key_id: str | None = Field(default=None, alias="R2_ACCESS_KEY_ID")
+    r2_secret_access_key: str | None = Field(default=None, alias="R2_SECRET_ACCESS_KEY")
+    r2_bucket_name: str | None = Field(default=None, alias="R2_BUCKET_NAME")
 
     # TikTok Content Posting API (Inbox/Draft ou Direct Post após aprovação do app)
     tiktok_br_access_token: str | None = Field(default=None, alias="TIKTOK_BR_ACCESS_TOKEN")

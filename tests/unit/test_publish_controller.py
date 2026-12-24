@@ -244,3 +244,64 @@ def test_publish_controller_prefers_youtube_title_and_custom_cta(tmp_path: Path)
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
+
+
+def test_publish_controller_uploads_to_r2_before_instagram_publish(tmp_path: Path) -> None:
+    """Sobe `final.mp4` no R2 e injeta URL pública antes de chamar o Instagram."""
+
+    class _FakeR2Uploader:
+        def __init__(self) -> None:
+            self.uploads: list[tuple[str, Path]] = []
+
+        def upload_episode_video(self, episode_key: str, video_path: Path) -> str:
+            self.uploads.append((episode_key, video_path))
+            return f"https://media.r2.dev/episodes/{episode_key}/final.mp4"
+
+    class _HealthyInstagramStub:
+        platform: PlatformId = "instagram"
+
+        def __init__(self, provider_name: str) -> None:
+            self.provider_name = provider_name
+            self.last_request: PublishVideoRequest | None = None
+
+        def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
+            self.last_request = request
+            return PublishedVideoResult(
+                platform="instagram",
+                provider_name=self.provider_name,
+                external_video_id="ig-777",
+                external_url="https://www.instagram.com/reel/ig-777/",
+                quota_units=1,
+            )
+
+    suffix = uuid4().hex[:8]
+    r2_stub = _FakeR2Uploader()
+    ig_stub = _HealthyInstagramStub(f"ig_stub_{suffix}")
+    video_path = tmp_path / "final.mp4"
+
+    database_session = SessionLocal()
+    context = Context(request_id="test-publish-r2", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        episode_key = _seed_episode_for_publish(
+            context,
+            video_path,
+            EpisodeStatus.PUBLISHED,
+        )
+        controller = PublishController(
+            publishers_by_locale={"pt-BR": [ig_stub]},
+            public_media_base_url=None,
+            media_uploader=r2_stub,
+        )
+        result = controller.publish_episode(episode_key)
+
+        assert r2_stub.uploads == [(episode_key, video_path)]
+        assert ig_stub.last_request is not None
+        assert (
+            ig_stub.last_request.public_video_url
+            == f"https://media.r2.dev/episodes/{episode_key}/final.mp4"
+        )
+        assert result["publications"][0]["status"] == "PUBLISHED"
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()

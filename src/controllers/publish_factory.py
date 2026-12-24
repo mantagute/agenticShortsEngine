@@ -3,6 +3,7 @@
 from typing import Literal
 
 from src.config import Settings, get_settings
+from src.connectors.r2_uploader import R2MediaUploader
 from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
 from src.connectors.youtube_publisher import YouTubePublisher
 from src.ports.publish_port import VideoPublisher
@@ -71,3 +72,22 @@ def build_publishers_by_locale(
         publishers_by_locale[locale] = active_publishers
 
     return publishers_by_locale
+
+def build_media_uploader(settings: Settings | None = None) -> R2MediaUploader | None:
+    """Instancia `R2MediaUploader` quando credenciais R2 + URL pública estão no `.env`."""
+    cfg = settings or get_settings()
+    if (
+        cfg.r2_account_id
+        and cfg.r2_access_key_id
+        and cfg.r2_secret_access_key
+        and cfg.r2_bucket_name
+        and cfg.public_media_base_url
+    ):
+        return R2MediaUploader(
+            account_id=cfg.r2_account_id,
+            access_key_id=cfg.r2_access_key_id,
+            secret_access_key=cfg.r2_secret_access_key,
+            bucket_name=cfg.r2_bucket_name,
+            public_media_base_url=cfg.public_media_base_url,
+        )
+    return None

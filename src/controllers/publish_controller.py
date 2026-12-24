@@ -5,9 +5,10 @@ episódio: se uma rede falhar, registra o erro isolado em `episode_publication`,
 abre o circuit breaker correspondente e continua publicando nas demais redes.
 """
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from urllib.parse import urlparse
 
 from src.connectors.news_preview_connector import KNOWN_SITE_NAMES
@@ -38,6 +39,13 @@ CTA_BY_LOCALE: dict[str, str] = {
     "en-US": "Who's right here? Drop your take below! 👇",
 }
 
+class PublicMediaUploader(Protocol):
+    """Contrato mínimo para hospedar `.mp4` em URL HTTPS pública (ex.: R2)."""
+
+    def upload_episode_video(self, episode_key: str, video_path: Path) -> str:
+        """Sobe o vídeo e retorna a URL HTTPS pública."""
+        ...
+
 class PublishController(BaseController):
     """Orquestra cross-post idempotente, circuit breaker `PUBLISH` e FinOps."""
 
@@ -47,8 +55,9 @@ class PublishController(BaseController):
         public_media_base_url: str | None = None,
         default_privacy: Literal["private", "unlisted", "public"] = "private",
         circuit_breaker_config: CircuitBreakerConfig | None = None,
+        media_uploader: PublicMediaUploader | None = None,
     ) -> None:
-        """Injeta publicadores por idioma, URL pública opcional (Meta) e disjuntor."""
+        """Injeta publicadores por idioma, URL pública/uploader R2 e disjuntor."""
         super().__init__(__name__)
         self.publishers_by_locale = publishers_by_locale
         self.public_media_base_url = (
@@ -56,6 +65,7 @@ class PublishController(BaseController):
         )
         self.default_privacy = default_privacy
         self.cb_config = circuit_breaker_config or load_engine_settings().circuit_breaker
+        self.media_uploader = media_uploader
         self.episode_repository = EpisodeRepository(self.context)
         self.publication_repository = PublicationRepository(self.context)
         self.provider_repository = ProviderRepository(self.context)
@@ -126,7 +136,17 @@ class PublishController(BaseController):
                 continue
 
             try:
-                published = publisher.publish_video(publish_request)
+                effective_request = publish_request
+                if publisher.platform == "instagram" and self.media_uploader is not None:
+                    uploaded_url = self.media_uploader.upload_episode_video(
+                        episode.episode_key,
+                        publish_request.video_path,
+                    )
+                    effective_request = replace(
+                        publish_request,
+                        public_video_url=uploaded_url,
+                    )
+                published = publisher.publish_video(effective_request)
             except ProviderCallError as publish_error:
                 self.logger.warning(
                     "Publish failed on '%s' for episode '%s': %s",

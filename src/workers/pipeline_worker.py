@@ -21,7 +21,7 @@ from src.controllers.curator_controller import CuratorController
 from src.controllers.llm_factory import build_llm_provider_chain
 from src.controllers.pipeline_orchestrator import PipelineOrchestrator
 from src.controllers.publish_controller import PublishController
-from src.controllers.publish_factory import build_publishers_by_locale
+from src.controllers.publish_factory import build_media_uploader, build_publishers_by_locale
 from src.controllers.render_controller import RenderController
 from src.controllers.writers_room import WritersRoomController
 from src.database import Context, SessionLocal, request_context_var
@@ -77,6 +77,7 @@ def run_single_cycle(enable_curation: bool = True) -> dict[str, object]:
                 publishers_by_locale=build_publishers_by_locale(settings),
                 public_media_base_url=settings.public_media_base_url,
                 default_privacy=privacy,
+                media_uploader=build_media_uploader(settings),
             ),
             retry_backoff_seconds=120,
         )
@@ -216,11 +217,12 @@ def publish_single_episode(episode_key: str) -> None:
     context = Context(request_id=f"publish-{uuid4().hex[:8]}", db_session=database_session)
     reset_token = request_context_var.set(context)
     try:
-        controller = PublishController(
-            publishers_by_locale=build_publishers_by_locale(settings),
-            public_media_base_url=settings.public_media_base_url,
-            default_privacy=privacy,
-        )
+        controller=PublishController(
+                        publishers_by_locale=build_publishers_by_locale(settings),
+                        public_media_base_url=settings.public_media_base_url,
+                        default_privacy=privacy,
+                        media_uploader=build_media_uploader(settings),
+                    ),
         result = controller.publish_episode(episode_key)
         print(json.dumps(result, indent=2, ensure_ascii=False))
     finally:

@@ -7,9 +7,10 @@ import httpx2
 import pytest
 
 from src.config import Settings
+from src.connectors.r2_uploader import R2MediaUploader
 from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
 from src.connectors.youtube_publisher import YouTubePublisher
-from src.controllers.publish_factory import build_publishers_by_locale
+from src.controllers.publish_factory import build_media_uploader, build_publishers_by_locale
 from src.errors import ProviderCallError
 from src.ports.publish_port import PublishVideoRequest
 
@@ -298,3 +299,82 @@ def test_build_publishers_by_locale_enables_only_configured_platforms() -> None:
 
     assert [pub.platform for pub in publishers["pt-BR"]] == ["youtube"]
     assert [pub.platform for pub in publishers["en-US"]] == ["tiktok"]
+
+
+def test_r2_media_uploader_signs_sigv4_put_and_returns_public_url(tmp_path: Path) -> None:
+    """Assina PUT com AWS SigV4 (protocolo S3 do Cloudflare R2) e retorna URL pública."""
+    video_path = tmp_path / "final.mp4"
+    video_path.write_bytes(b"fake-r2-mp4-bytes")
+    captured: dict[str, str] = {}
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers.get("authorization", "")
+        captured["amz_date"] = request.headers.get("x-amz-date", "")
+        captured["amz_sha256"] = request.headers.get("x-amz-content-sha256", "")
+        return httpx2.Response(200)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        uploader = R2MediaUploader(
+            account_id="acc-1",
+            access_key_id="key-1",
+            secret_access_key="secret-1",
+            bucket_name="ase-media",
+            public_media_base_url="https://media.example.com/",
+            http_client=mock_client,
+        )
+        public_url = uploader.upload_episode_video("ep-r2", video_path)
+
+    assert captured["method"] == "PUT"
+    assert captured["url"] == "https://acc-1.r2.cloudflarestorage.com/ase-media/episodes/ep-r2/final.mp4"
+    assert captured["authorization"].startswith("AWS4-HMAC-SHA256 Credential=key-1/")
+    assert captured["amz_date"] != ""
+    assert len(captured["amz_sha256"]) == 64
+    assert public_url == "https://media.example.com/episodes/ep-r2/final.mp4"
+
+
+def test_instagram_reels_publisher_verify_credentials_returns_username() -> None:
+    """Consulta `id` e `username` da conta IG Business na Meta Graph API."""
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        if "/ig-1" in str(request.url) and request.url.params.get("fields") == "id,username":
+            return httpx2.Response(200, json={"id": "ig-1", "username": "mesadocaos3d"})
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        info = InstagramReelsPublisher(
+            locale_tag="br",
+            ig_account_id="ig-1",
+            access_token="ig-tok",
+            http_client=mock_client,
+        ).verify_credentials()
+
+    assert info == {
+        "provider": "instagram_reels:br",
+        "account_id": "ig-1",
+        "username": "mesadocaos3d",
+    }
+
+
+def test_build_media_uploader_opt_in() -> None:
+    """Factory R2 retorna `None` sem credenciais completas e instancia com todas."""
+    settings_empty = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql://x",
+        INTERNAL_TOKEN="tok",
+    )
+    assert build_media_uploader(settings_empty) is None
+
+    settings_r2 = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql://x",
+        INTERNAL_TOKEN="tok",
+        R2_ACCOUNT_ID="acc-1",
+        R2_ACCESS_KEY_ID="key-1",
+        R2_SECRET_ACCESS_KEY="secret-1",
+        R2_BUCKET_NAME="ase-media",
+        PUBLIC_MEDIA_BASE_URL="https://media.example.com",
+    )
+    uploader = build_media_uploader(settings_r2)
+    assert isinstance(uploader, R2MediaUploader)

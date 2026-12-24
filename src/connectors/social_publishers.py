@@ -90,6 +90,36 @@ class InstagramReelsPublisher:
             cost_micros=0,
         )
 
+    def verify_credentials(self) -> dict[str, str]:
+        """Valida o token da Meta Graph API consultando `id` e `username` da conta IG."""
+        client = self._client or httpx2.Client(timeout=SOCIAL_HTTP_TIMEOUT)
+        should_close = self._client is None
+        try:
+            response = client.get(
+                f"{META_GRAPH_BASE_URL}/{self.ig_account_id}",
+                params={
+                    "fields": "id,username",
+                    "access_token": self.access_token,
+                },
+            )
+            self._check_response(response)
+            payload = response.json()
+            return {
+                "provider": self.provider_name,
+                "account_id": str(payload.get("id", self.ig_account_id)),
+                "username": str(payload.get("username", "")),
+            }
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, ValueError) as verify_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"Instagram credential check failed: {verify_error}",
+            ) from verify_error
+        finally:
+            if should_close:
+                client.close()
+
     def _wait_container_ready(self, client: httpx2.Client, creation_id: str) -> None:
         """Consulta o status do container de vídeo até ficar `FINISHED`."""
         for attempt in range(self.max_poll_attempts):
