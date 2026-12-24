@@ -96,6 +96,8 @@ class YouTubePublisher:
                     "description": request.description[:5000],
                     "tags": list(request.tags) or ["Shorts"],
                     "categoryId": "23",  # Comedy
+                    "defaultLanguage": request.locale,
+                    "defaultAudioLanguage": request.locale,
                 },
                 "status": {
                     "privacyStatus": request.privacy_status,

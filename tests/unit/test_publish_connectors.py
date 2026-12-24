@@ -63,6 +63,8 @@ def test_youtube_publisher_resumable_upload_and_shorts_title(tmp_path: Path) -> 
 
     assert "#Shorts" in captured_metadata["snippet"]["title"]
     assert captured_metadata["snippet"]["categoryId"] == "23"
+    assert captured_metadata["snippet"]["defaultLanguage"] == "pt-BR"
+    assert captured_metadata["snippet"]["defaultAudioLanguage"] == "pt-BR"
     assert result.platform == "youtube"
     assert result.external_video_id == "yt-abc123"
     assert result.external_url == "https://www.youtube.com/shorts/yt-abc123"

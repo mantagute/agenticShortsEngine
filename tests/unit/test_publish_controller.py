@@ -25,10 +25,11 @@ class _HealthyYouTubeStub:
     def __init__(self, provider_name: str) -> None:
         self.provider_name = provider_name
         self.calls = 0
+        self.last_request: PublishVideoRequest | None = None
 
     def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
         """Retorna ID e URL fictícios do Short publicado."""
-        del request
+        self.last_request = request
         self.calls += 1
         return PublishedVideoResult(
             platform="youtube",
@@ -159,6 +160,48 @@ def test_publish_controller_rejects_unapproved_episode(tmp_path: Path) -> None:
         controller = PublishController(publishers_by_locale={"pt-BR": []})
         with pytest.raises(InvalidEpisodeTransition):
             controller.publish_episode(episode_key)
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()
+
+
+def test_publish_controller_builds_clean_description_with_cta_source_and_dynamic_tags(
+    tmp_path: Path,
+) -> None:
+    """Descrição usa CTA + nome do portal sem URL crua e inclui tags do roteiro."""
+    suffix = uuid4().hex[:8]
+    yt_stub = _HealthyYouTubeStub(f"yt_meta_{suffix}")
+
+    database_session = SessionLocal()
+    context = Context(request_id="test-publish-meta", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        episode_key = _seed_episode_for_publish(
+            context,
+            tmp_path / "final.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        episode = EpisodeRepository(context).get_by_key(episode_key)
+        assert episode is not None
+        episode.topic.source_urls = ["https://www.cnbc.com/2026/12/24/holiday-retail.html"]
+        episode.script_json = {
+            "catchphrases_used": ["elasticidade de mercado", "ajuste sazonal"],
+            "callback_ref": "árvore de Natal",
+        }
+        database_session.commit()
+
+        controller = PublishController(publishers_by_locale={"pt-BR": [yt_stub]})
+        controller.publish_episode(episode_key)
+
+        assert yt_stub.last_request is not None
+        req = yt_stub.last_request
+        assert "Quem tem razão nessa discussão? Comenta aí!" in req.description
+        assert "Fonte: CNBC" in req.description
+        assert "https://" not in req.description
+        assert "#Shorts #Economia #Financas #Satira #Comedia" in req.description
+        assert "elasticidade de mercado" in req.tags
+        assert "ajuste sazonal" in req.tags
+        assert "árvore de Natal" in req.tags
     finally:
         request_context_var.reset(reset_token)
         database_session.close()

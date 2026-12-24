@@ -8,7 +8,9 @@ abre o circuit breaker correspondente e continua publicando nas demais redes.
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
+from src.connectors.news_preview_connector import KNOWN_SITE_NAMES
 from src.controllers.base_controller import BaseController
 from src.dtos.episode_dto import EpisodeDTO
 from src.errors import (
@@ -27,6 +29,14 @@ from src.repositories.publication_repository import PublicationRepository
 from src.utils.config_loader import CircuitBreakerConfig, load_engine_settings
 
 PUBLISHABLE_STATUSES = {EpisodeStatus.PUBLISHED}
+BASE_TAGS_BY_LOCALE: dict[str, tuple[str, ...]] = {
+    "pt-BR": ("Shorts", "Economia", "Financas", "Satira", "Comedia", "Debate"),
+    "en-US": ("Shorts", "Economy", "Finance", "Satire", "Comedy", "Debate"),
+}
+CTA_BY_LOCALE: dict[str, str] = {
+    "pt-BR": "Quem tem razão nessa discussão? Comenta aí! 👇",
+    "en-US": "Who's right here? Drop your take below! 👇",
+}
 
 class PublishController(BaseController):
     """Orquestra cross-post idempotente, circuit breaker `PUBLISH` e FinOps."""
@@ -180,23 +190,20 @@ class PublishController(BaseController):
         }
 
     def _build_publish_request(self, episode: Episode) -> PublishVideoRequest:
-        """Monta título, descrição, tags e URL pública opcional a partir do episódio."""
+        """Monta título, descrição com CTA, crédito limpo e tags dinâmicas."""
         title = episode.headline_card or (episode.topic.title if episode.topic else "Debate")
-        source_line = ""
-        if episode.topic and episode.topic.source_urls:
-            source_line = f"\nFonte: {episode.topic.source_urls[0]}"
+        cta = CTA_BY_LOCALE.get(episode.locale, CTA_BY_LOCALE["en-US"])
+        source_name = self._extract_source_name(
+            episode.topic.source_urls if episode.topic else None
+        )
+        source_label = "Fonte" if episode.locale == "pt-BR" else "Source"
+        source_line = f"\n\n{source_label}: {source_name}" if source_name else ""
 
-        hashtags = (
-            "#Shorts #Comedia #Satira #Debate"
-            if episode.locale == "pt-BR"
-            else "#Shorts #Satire #Comedy #Debate"
-        )
-        description = f"{title}{source_line}\n\n{hashtags}"
-        tags = (
-            ("Shorts", "Comedia", "Satira", "Debate")
-            if episode.locale == "pt-BR"
-            else ("Shorts", "Satire", "Comedy", "Debate")
-        )
+        base_tags = BASE_TAGS_BY_LOCALE.get(episode.locale, BASE_TAGS_BY_LOCALE["en-US"])
+        tags = self._extract_dynamic_tags(episode, base_tags)
+        hashtags = " ".join(f"#{tag}" for tag in base_tags[:5])
+        description = f"{title}\n\n{cta}{source_line}\n\n{hashtags}"
+
         public_video_url = (
             f"{self.public_media_base_url}/episodes/{episode.episode_key}/final.mp4"
             if self.public_media_base_url
@@ -213,3 +220,46 @@ class PublishController(BaseController):
             public_video_url=public_video_url,
             privacy_status=self.default_privacy,
         )
+
+    @staticmethod
+    def _extract_source_name(source_urls: list[str] | None) -> str | None:
+        """Extrai o nome limpo do portal a partir da URL (evitando link cru no Short)."""
+        if not source_urls:
+            return None
+        host = urlparse(source_urls[0]).netloc.lower().removeprefix("www.")
+        if not host:
+            return None
+        for domain, site_name in KNOWN_SITE_NAMES.items():
+            if host == domain or host.endswith(f".{domain}"):
+                return site_name
+        return host.split(".")[0].capitalize()
+
+    @staticmethod
+    def _extract_dynamic_tags(
+        episode: Episode,
+        base_tags: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        """Combina tags base de alto CPM com expressões do `script_json` (máx. 10)."""
+        tags: list[str] = list(base_tags)
+        seen = {tag.lower() for tag in tags}
+        script = episode.script_json or {}
+
+        candidates: list[str] = []
+        raw_catchphrases = script.get("catchphrases_used")
+        if isinstance(raw_catchphrases, list):
+            candidates.extend(str(item).strip() for item in raw_catchphrases)
+        callback_ref = script.get("callback_ref")
+        if isinstance(callback_ref, str) and callback_ref.strip():
+            candidates.append(callback_ref.strip())
+
+        for candidate in candidates:
+            if not candidate or len(candidate) > 40:
+                continue
+            key = candidate.lower()
+            if key not in seen:
+                seen.add(key)
+                tags.append(candidate)
+            if len(tags) >= 10:
+                break
+
+        return tuple(tags)

@@ -62,6 +62,7 @@ class HITLBotController:
         self._pending_edits: dict[str, PendingTurnEdit] = {}
         self._notified_script_keys: set[str] = set()
         self._notified_video_keys: set[str] = set()
+        self._notified_publication_states: dict[str, tuple[tuple[str, str], ...]] = {}
         self.logger = get_logger(__name__)
 
     def handle_update(self, update: dict[str, Any]) -> None:
@@ -78,6 +79,64 @@ class HITLBotController:
         notifications_sent += self._push_unseen_scripts(limit=limit)
         notifications_sent += self._push_unseen_videos(limit=limit)
         return notifications_sent
+
+    def seed_notified_publications(self, limit: int = 10) -> None:
+        """Marca publicações já concluídas no boot para evitar reenvio após restart."""
+        try:
+            episodes = self.api_client.list_episodes(status_filter="PUBLISHED", limit=limit)
+        except ControlPlaneAPIError as api_error:
+            self.logger.warning("Publication seed check failed: %s", api_error)
+            return
+
+        for summary in episodes:
+            episode_key = str(summary["episode_key"])
+            try:
+                full_episode = self.api_client.get_episode(episode_key)
+            except ControlPlaneAPIError:
+                continue
+            signature = self._publication_state_signature(full_episode)
+            if signature:
+                self._notified_publication_states[episode_key] = signature
+
+    def poll_and_notify_publications(self, limit: int = 5) -> int:
+        """Notifica automaticamente o chat quando um episódio publica ou falha."""
+        try:
+            episodes = self.api_client.list_episodes(status_filter="PUBLISHED", limit=limit)
+        except ControlPlaneAPIError as api_error:
+            self.logger.warning("Push check (PUBLISHED) failed: %s", api_error)
+            return 0
+
+        sent_count = 0
+        for summary in episodes:
+            episode_key = str(summary["episode_key"])
+            try:
+                full_episode = self.api_client.get_episode(episode_key)
+            except ControlPlaneAPIError:
+                continue
+            signature = self._publication_state_signature(full_episode)
+            if not signature:
+                continue
+            if self._notified_publication_states.get(episode_key) == signature:
+                continue
+            self.messenger.send_message(
+                chat_id=self.allowed_chat_id,
+                text=format_publications_card(full_episode),
+            )
+            self._notified_publication_states[episode_key] = signature
+            sent_count += 1
+        return sent_count
+
+    @staticmethod
+    def _publication_state_signature(episode: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+        """Gera assinatura estável `(platform, status)` das publicações finalizadas."""
+        publications = episode.get("publications") or []
+        return tuple(
+            sorted(
+                (str(pub.get("platform", "")), str(pub.get("status", "")))
+                for pub in publications
+                if pub.get("status") in {"PUBLISHED", "FAILED"}
+            )
+        )
 
     def _push_unseen_scripts(self, limit: int) -> int:
         """Notifica proativamente roteiros `SCRIPTED` ainda não enviados nesta sessão."""

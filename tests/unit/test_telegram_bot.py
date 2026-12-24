@@ -555,3 +555,53 @@ def test_publications_command_lists_links_errors_and_pending() -> None:
     assert "❌ TIKTOK: HTTP 503: upstream unavailable" in first_card
     second_card = messenger.messages[1]["text"]
     assert "⏳ Aguardando worker publicar" in second_card
+
+
+def test_poll_and_notify_publications_skips_seeded_and_notifies_state_changes() -> None:
+    """Seed evita reenvio no restart; novas publicações e recuperação notificam 1x."""
+    api_client = _FakeControlPlaneClient()
+    api_client.published_episode_keys = ["ep-old", "ep-new"]
+    api_client.publications_by_key = {
+        "ep-old": [
+            {
+                "platform": "youtube",
+                "status": "PUBLISHED",
+                "external_url": "https://www.youtube.com/shorts/old-1",
+                "last_error": None,
+            }
+        ],
+        "ep-new": [],
+    }
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.seed_notified_publications()
+    assert controller.poll_and_notify_publications() == 0
+
+    api_client.publications_by_key["ep-new"] = [
+        {
+            "platform": "youtube",
+            "status": "FAILED",
+            "external_url": None,
+            "last_error": "HTTP 503",
+        }
+    ]
+    assert controller.poll_and_notify_publications() == 1
+    assert controller.poll_and_notify_publications() == 0
+    assert "❌ YOUTUBE: HTTP 503" in messenger.messages[-1]["text"]
+
+    api_client.publications_by_key["ep-new"] = [
+        {
+            "platform": "youtube",
+            "status": "PUBLISHED",
+            "external_url": "https://www.youtube.com/shorts/new-1",
+            "last_error": None,
+        }
+    ]
+    assert controller.poll_and_notify_publications() == 1
+    assert controller.poll_and_notify_publications() == 0
+    assert "✅ YOUTUBE: https://www.youtube.com/shorts/new-1" in messenger.messages[-1]["text"]

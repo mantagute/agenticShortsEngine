@@ -64,6 +64,7 @@ def run_polling_loop(push_on_startup: bool = False) -> None:
     next_offset: int | None = None
     last_dispatched_slot: tuple[date, int] | None = None
     try:
+        controller.seed_notified_publications()
         if push_on_startup:
             controller.poll_and_notify_pending()
 
@@ -79,6 +80,7 @@ def run_polling_loop(push_on_startup: bool = False) -> None:
                 for update in updates:
                     next_offset = int(update["update_id"]) + 1
                     controller.handle_update(update)
+                controller.poll_and_notify_publications()
             except Exception as polling_error:  # noqa: BLE001
                 logger.warning("Telegram polling error: %s", polling_error)
                 time.sleep(3.0)
