@@ -24,3 +24,5 @@ assets/sprites_3d_raw/
 assets/sprites_3d/
 assets/backgrounds/
 assets/audio/
+
+client_secret*.json

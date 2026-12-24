@@ -26,6 +26,7 @@ from src.controllers.render_controller import RenderController
 from src.controllers.writers_room import WritersRoomController
 from src.database import Context, SessionLocal, request_context_var
 from src.engines.remotion_renderer import RemotionVisualRenderer
+from src.errors import ProviderCallError
 from src.utils.config_loader import load_engine_settings
 from src.utils.logger import get_logger
 
@@ -160,6 +161,72 @@ def rerender_episode(episode_key: str) -> None:
         request_context_var.reset(reset_token)
         database_session.close()
 
+def check_publishers() -> None:
+    """Valida conectores de publicação ativos no `.env` (`--publish-check`)."""
+    settings = get_settings()
+    publishers_by_locale = build_publishers_by_locale(settings)
+    report: dict[str, list[dict[str, object]]] = {}
+
+    for locale, publishers in publishers_by_locale.items():
+        locale_checks: list[dict[str, object]] = []
+        for publisher in publishers:
+            verify_fn = getattr(publisher, "verify_credentials", None)
+            if callable(verify_fn):
+                try:
+                    details = verify_fn()
+                    locale_checks.append(
+                        {
+                            "platform": publisher.platform,
+                            "provider": publisher.provider_name,
+                            "status": "ok",
+                            "details": details,
+                        }
+                    )
+                except ProviderCallError as auth_error:
+                    locale_checks.append(
+                        {
+                            "platform": publisher.platform,
+                            "provider": publisher.provider_name,
+                            "status": "error",
+                            "error": str(auth_error),
+                        }
+                    )
+            else:
+                locale_checks.append(
+                    {
+                        "platform": publisher.platform,
+                        "provider": publisher.provider_name,
+                        "status": "configured",
+                    }
+                )
+        report[locale] = locale_checks
+
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+def publish_single_episode(episode_key: str) -> None:
+    """Atalho manual para publicar/re-tentar um episódio aprovado (`--publish`)."""
+    settings = get_settings()
+    privacy_raw = settings.youtube_default_privacy.lower()
+    privacy: Literal["private", "unlisted", "public"] = (
+        privacy_raw if privacy_raw in {"private", "unlisted", "public"} else "private"
+    )
+
+    database_session = SessionLocal()
+    context = Context(request_id=f"publish-{uuid4().hex[:8]}", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        controller = PublishController(
+            publishers_by_locale=build_publishers_by_locale(settings),
+            public_media_base_url=settings.public_media_base_url,
+            default_privacy=privacy,
+        )
+        result = controller.publish_episode(episode_key)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()
+
 
 if __name__ == "__main__":
     args = sys.argv[1:]
@@ -169,6 +236,11 @@ if __name__ == "__main__":
     elif "--rerender" in args:
         target_index = args.index("--rerender") + 1
         rerender_episode(args[target_index])
+    elif "--publish-check" in args:
+        check_publishers()
+    elif "--publish" in args:
+        target_index = args.index("--publish") + 1
+        publish_single_episode(args[target_index])
     else:
         once_flag = "--once" in args
         no_curate_flag = "--no-curate" in args

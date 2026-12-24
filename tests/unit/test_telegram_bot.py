@@ -17,6 +17,8 @@ class _FakeControlPlaneClient:
         self.turns_patched: list[tuple[str, int, str]] = []
         self.fail_next_review: ControlPlaneAPIError | None = None
         self.video_render_path: str | None = None
+        self.published_episode_keys: list[str] = []
+        self.publications_by_key: dict[str, list[dict[str, Any]]] = {}
         self.turn_texts: dict[int, str] = {
             0: "Falta mindset para extrair valuation.",
             1: "Valuation o caralho, paga meu boleto!",
@@ -34,6 +36,8 @@ class _FakeControlPlaneClient:
             return [{"episode_key": "ep-123"}]
         if status_filter == "AWAITING_APPROVAL" and self.video_render_path is not None:
             return [{"episode_key": "ep-vid-1"}]
+        if status_filter == "PUBLISHED":
+            return [{"episode_key": key} for key in self.published_episode_keys]
         return []
 
     def get_episode(self, episode_key: str) -> dict[str, Any]:
@@ -47,6 +51,7 @@ class _FakeControlPlaneClient:
             "visual_renderer": "remotion_3d_reactive" if is_video else None,
             "render_path": self.video_render_path if is_video else None,
             "total_cost_usd": 0.0,
+            "publications": self.publications_by_key.get(episode_key, []),
             "script_json": {
                 "turns": [
                     {
@@ -512,3 +517,41 @@ def test_resolve_due_push_slot_triggers_only_once_at_9am_and_9pm() -> None:
 
     next_morning_slot = resolve_due_push_slot(datetime(2026, 12, 23, 9, 0), night_slot)
     assert next_morning_slot == (day_two, 9)
+
+
+def test_publications_command_lists_links_errors_and_pending() -> None:
+    """Comando `/publications` exibe links publicados, erros e pendentes."""
+    api_client = _FakeControlPlaneClient()
+    api_client.published_episode_keys = ["ep-pub-1", "ep-pub-2"]
+    api_client.publications_by_key = {
+        "ep-pub-1": [
+            {
+                "platform": "youtube",
+                "status": "PUBLISHED",
+                "external_url": "https://www.youtube.com/shorts/yt-ok1",
+                "last_error": None,
+            },
+            {
+                "platform": "tiktok",
+                "status": "FAILED",
+                "external_url": None,
+                "last_error": "HTTP 503: upstream unavailable",
+            },
+        ],
+        "ep-pub-2": [],
+    }
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/publications"}})
+
+    assert len(messenger.messages) == 2
+    first_card = messenger.messages[0]["text"]
+    assert "✅ YOUTUBE: https://www.youtube.com/shorts/yt-ok1" in first_card
+    assert "❌ TIKTOK: HTTP 503: upstream unavailable" in first_card
+    second_card = messenger.messages[1]["text"]
+    assert "⏳ Aguardando worker publicar" in second_card

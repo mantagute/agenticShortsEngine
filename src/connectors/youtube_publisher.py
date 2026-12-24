@@ -19,6 +19,7 @@ YOUTUBE_COMMENTS_URL = "https://www.googleapis.com/youtube/v3/commentThreads"
 YOUTUBE_UPLOAD_QUOTA_UNITS = 1600
 YOUTUBE_HTTP_TIMEOUT = httpx2.Timeout(120.0, connect=10.0)
 YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
+YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels"
 
 def _ensure_shorts_title(raw_title: str) -> str:
     """Garante `#Shorts` no título respeitando o limite de 100 caracteres do YouTube."""
@@ -216,6 +217,40 @@ class YouTubePublisher:
                 provider_name=self.provider_name,
                 message=f"YouTube statistics fetch failed: {stats_error}",
             ) from stats_error
+        finally:
+            if should_close:
+                client.close()
+
+    def verify_credentials(self) -> dict[str, str]:
+        """Valida OAuth2 e consulta o canal autenticado via `channels.list` (1 unidade)."""
+        client, should_close = self._get_client()
+        try:
+            access_token = self._exchange_refresh_token(client)
+            response = client.get(
+                YOUTUBE_CHANNELS_URL,
+                headers={"Authorization": f"Bearer {access_token}"},
+                params={"part": "snippet", "mine": "true"},
+            )
+            self._raise_for_api_error(response)
+            items = response.json().get("items", [])
+            if not items:
+                raise ProviderCallError(
+                    provider_name=self.provider_name,
+                    message="Authenticated Google account has no YouTube channel.",
+                )
+            channel = items[0]
+            return {
+                "provider": self.provider_name,
+                "channel_id": str(channel.get("id", "")),
+                "channel_title": str(channel.get("snippet", {}).get("title", "")),
+            }
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, ValueError) as verify_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"YouTube credential check failed: {verify_error}",
+            ) from verify_error
         finally:
             if should_close:
                 client.close()

@@ -1,7 +1,7 @@
 """Models centrais do ciclo de vida de um episódio (`Episode`, eventos e HITL)."""
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     CHAR,
@@ -20,6 +20,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.database import Base
 from src.models.episode_status import EpisodeStatus, ReviewStage
 from src.models.topic import Topic
+
+if TYPE_CHECKING:
+    from src.models.publication import EpisodePublication
 
 
 class Episode(Base):
@@ -86,6 +89,13 @@ class Episode(Base):
         back_populates="episode",
         order_by="EpisodeReview.created_at.asc()",
         lazy="selectin",
+    )
+    publications: Mapped[list["EpisodePublication"]] = relationship(
+        "EpisodePublication",
+        foreign_keys="EpisodePublication.episode_id",
+        order_by="EpisodePublication.platform.asc()",
+        lazy="selectin",
+        viewonly=True,
     )
 
 

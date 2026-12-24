@@ -129,6 +129,17 @@ def test_publish_controller_fans_out_isolates_failure_and_retries_idempotently(
         assert second_by_platform["tiktok"]["status"] == "PUBLISHED"
         assert yt_stub.calls == 1
         assert tt_stub.calls == 2
+
+        dto_publications = {
+            item["platform"]: item for item in second_result["episode"]["publications"]
+        }
+        assert dto_publications["youtube"]["status"] == "PUBLISHED"
+        assert (
+            dto_publications["youtube"]["external_url"]
+            == "https://www.youtube.com/shorts/yt-12345"
+        )
+        assert dto_publications["tiktok"]["status"] == "PUBLISHED"
+        assert dto_publications["tiktok"]["last_error"] is None
     finally:
         request_context_var.reset(reset_token)
         database_session.close()

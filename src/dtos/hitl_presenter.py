@@ -148,3 +148,27 @@ def build_video_review_keyboard(episode_key: str) -> dict[str, Any]:
             ]
         ]
     }
+
+def format_publications_card(episode: dict[str, Any]) -> str:
+    """Formata o status e links de publicação multi-plataforma de um episódio."""
+    header = (
+        f"📡 Publicações [{episode['locale']}] — {episode['episode_key']}\n"
+        f"Manchete: {episode.get('headline_card') or '(sem manchete)'}"
+    )
+    publications = episode.get("publications") or []
+    if not publications:
+        return f"{header}\n⏳ Aguardando worker publicar nas redes configuradas."
+
+    lines = [header]
+    for pub in publications:
+        platform = str(pub.get("platform", "")).upper()
+        status = str(pub.get("status", ""))
+        if status == "PUBLISHED":
+            url = pub.get("external_url") or pub.get("external_video_id") or "(sem URL)"
+            lines.append(f"✅ {platform}: {url}")
+        elif status == "FAILED":
+            error = str(pub.get("last_error") or "erro desconhecido")[:140]
+            lines.append(f"❌ {platform}: {error}")
+        else:
+            lines.append(f"⏳ {platform}: {status}")
+    return "\n".join(lines)

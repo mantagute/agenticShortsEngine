@@ -146,6 +146,61 @@ def test_youtube_publisher_fetch_video_statistics() -> None:
     assert stats == {"views": 4200, "likes": 310, "comment_count": 48}
 
 
+def test_youtube_publisher_verify_credentials_returns_channel_info() -> None:
+    """Valida OAuth2 e retorna `channel_id` e `channel_title` via `channels.list`."""
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        if "oauth2.googleapis.com/token" in str(request.url):
+            return httpx2.Response(200, json={"access_token": "tok-yt-check"})
+        if "youtube/v3/channels" in str(request.url):
+            return httpx2.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "UC123456",
+                            "snippet": {"title": "Canal Satira BR"},
+                        }
+                    ]
+                },
+            )
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        info = YouTubePublisher(
+            locale_tag="br",
+            client_id="cid",
+            client_secret="csec",
+            refresh_token="ref",
+            http_client=mock_client,
+        ).verify_credentials()
+
+    assert info == {
+        "provider": "youtube_v3:br",
+        "channel_id": "UC123456",
+        "channel_title": "Canal Satira BR",
+    }
+
+
+def test_youtube_publisher_verify_credentials_raises_on_oauth_error() -> None:
+    """Falha de OAuth (`invalid_grant`) levanta `ProviderCallError`."""
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        del request
+        return httpx2.Response(400, json={"error": "invalid_grant"})
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        publisher = YouTubePublisher(
+            locale_tag="br",
+            client_id="cid",
+            client_secret="csec",
+            refresh_token="bad-ref",
+            http_client=mock_client,
+        )
+        with pytest.raises(ProviderCallError, match="OAuth token refresh failed"):
+            publisher.verify_credentials()
+
+
 def test_instagram_reels_publisher_creates_polls_and_publishes(tmp_path: Path) -> None:
     """Exige URL HTTPS pública, faz polling do container e publica o Reel."""
     no_url_publisher = InstagramReelsPublisher(

@@ -4,6 +4,7 @@ from copy import deepcopy
 from typing import Any
 
 from src.models.episode import Episode, EpisodeReview
+from src.models.publication import EpisodePublication
 
 MICROS_PER_USD = 1_000_000
 
@@ -61,6 +62,10 @@ class EpisodeDTO:
         episode_dict["reviews"] = [
             EpisodeDTO.review_to_dict(review) for review in episode.reviews
         ]
+        episode_dict["publications"] = [
+            EpisodeDTO.publication_to_dict(publication)
+            for publication in episode.publications
+        ]
         return episode_dict
 
     @staticmethod
@@ -78,4 +83,19 @@ class EpisodeDTO:
             "reviewer": review.reviewer,
             "notes": review.notes,
             "created_at": review.created_at.isoformat(),
+        }
+
+    @staticmethod
+    def publication_to_dict(publication: EpisodePublication) -> dict[str, Any]:
+        """Converte um registro de publicação multi-plataforma em dicionário plano."""
+        return {
+            "publication_key": publication.publication_key,
+            "platform": publication.platform,
+            "status": publication.status,
+            "external_video_id": publication.external_video_id,
+            "external_url": publication.external_url,
+            "last_error": publication.last_error,
+            "published_at": (
+                publication.published_at.isoformat() if publication.published_at else None
+            ),
         }

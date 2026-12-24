@@ -18,6 +18,7 @@ from src.dtos.hitl_presenter import (
     build_video_review_keyboard,
     format_decided_script_card,
     format_decided_video_caption,
+    format_publications_card,
     format_script_review_card,
     format_video_review_caption,
 )
@@ -150,6 +151,8 @@ class HITLBotController:
             self._handle_pending_command(chat_id)
         elif text.startswith("/videos"):
             self._handle_videos_command(chat_id)
+        elif text.startswith("/publications"):
+            self._handle_publications_command(chat_id)
         elif text.startswith("/edit"):
             self._handle_edit_command(chat_id, text)
         elif text.startswith("/start") or text.startswith("/help"):
@@ -159,6 +162,7 @@ class HITLBotController:
                     "Comandos HITL (Estágios 1 e 2):\n"
                     "/pending — listar roteiros SCRIPTED para revisão\n"
                     "/videos — enviar vídeos AWAITING_APPROVAL (.mp4)\n"
+                    "/publications — consultar links e erros de publicação\n"
                     "/edit <episode_key> <turn_index> <novo texto> — atalho direto\n"
                     "/cancel — cancelar edição guiada em andamento"
                 ),
@@ -273,6 +277,35 @@ class HITLBotController:
                 notify_missing=True,
             ):
                 self._notified_video_keys.add(episode_key)
+
+    def _handle_publications_command(self, chat_id: str) -> None:
+        """Lista os últimos episódios `PUBLISHED` com status/links por plataforma."""
+        try:
+            episodes = self.api_client.list_episodes(
+                status_filter="PUBLISHED",
+                limit=5,
+            )
+        except ControlPlaneAPIError as api_error:
+            self.messenger.send_message(
+                chat_id,
+                f"Erro [{api_error.code}]: {api_error.translation}",
+            )
+            return
+
+        if not episodes:
+            self.messenger.send_message(
+                chat_id,
+                "Nenhum episódio PUBLISHED encontrado.",
+            )
+            return
+
+        for summary in episodes:
+            episode_key = str(summary["episode_key"])
+            full_episode = self.api_client.get_episode(episode_key)
+            self.messenger.send_message(
+                chat_id=chat_id,
+                text=format_publications_card(full_episode),
+            )
 
     def _send_video_review_card(
         self,
