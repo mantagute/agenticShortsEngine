@@ -205,3 +205,42 @@ def test_publish_controller_builds_clean_description_with_cta_source_and_dynamic
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
+
+
+def test_publish_controller_prefers_youtube_title_and_custom_cta(tmp_path: Path) -> None:
+    """Quando `script_json` define `youtube_title` e `engagement_cta`, eles têm prioridade."""
+    suffix = uuid4().hex[:8]
+    yt_stub = _HealthyYouTubeStub(f"yt_pack_{suffix}")
+
+    database_session = SessionLocal()
+    context = Context(request_id="test-publish-packaging", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        episode_key = _seed_episode_for_publish(
+            context,
+            tmp_path / "final.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        episode = EpisodeRepository(context).get_by_key(episode_key)
+        assert episode is not None
+        episode.headline_card = "Salários reais têm a pior queda no Reino Unido"
+        episode.script_json = {
+            "youtube_title": "Salário derretendo e o Enzo achando lindo",
+            "engagement_cta": "O Enzo tá certo ou viajou nessa? Comenta!",
+        }
+        database_session.commit()
+
+        controller = PublishController(publishers_by_locale={"pt-BR": [yt_stub]})
+        controller.publish_episode(episode_key)
+
+        assert yt_stub.last_request is not None
+        req = yt_stub.last_request
+        assert req.title == "Salário derretendo e o Enzo achando lindo"
+        assert req.description.startswith(
+            "Salário derretendo e o Enzo achando lindo\n"
+            "Salários reais têm a pior queda no Reino Unido"
+        )
+        assert "O Enzo tá certo ou viajou nessa? Comenta!" in req.description
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()

@@ -191,8 +191,22 @@ class PublishController(BaseController):
 
     def _build_publish_request(self, episode: Episode) -> PublishVideoRequest:
         """Monta título, descrição com CTA, crédito limpo e tags dinâmicas."""
-        title = episode.headline_card or (episode.topic.title if episode.topic else "Debate")
-        cta = CTA_BY_LOCALE.get(episode.locale, CTA_BY_LOCALE["en-US"])
+        script = episode.script_json or {}
+        headline = episode.headline_card or (episode.topic.title if episode.topic else "Debate")
+        raw_yt_title = script.get("youtube_title")
+        title = (
+            raw_yt_title.strip()
+            if isinstance(raw_yt_title, str) and raw_yt_title.strip()
+            else headline
+        )
+
+        raw_cta = script.get("engagement_cta")
+        cta = (
+            raw_cta.strip()
+            if isinstance(raw_cta, str) and raw_cta.strip()
+            else CTA_BY_LOCALE.get(episode.locale, CTA_BY_LOCALE["en-US"])
+        )
+
         source_name = self._extract_source_name(
             episode.topic.source_urls if episode.topic else None
         )
@@ -202,7 +216,8 @@ class PublishController(BaseController):
         base_tags = BASE_TAGS_BY_LOCALE.get(episode.locale, BASE_TAGS_BY_LOCALE["en-US"])
         tags = self._extract_dynamic_tags(episode, base_tags)
         hashtags = " ".join(f"#{tag}" for tag in base_tags[:5])
-        description = f"{title}\n\n{cta}{source_line}\n\n{hashtags}"
+        desc_header = title if title == headline else f"{title}\n{headline}"
+        description = f"{desc_header}\n\n{cta}{source_line}\n\n{hashtags}"
 
         public_video_url = (
             f"{self.public_media_base_url}/episodes/{episode.episode_key}/final.mp4"

@@ -26,7 +26,7 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v4.2"
+PROMPT_VERSION = "writers_room_v4.3"
 MAX_VALIDATION_RETRIES = 3
 MAX_HEADLINE_CARD_CHARS = 76
 PT_BR_FORBIDDEN_CALQUES: tuple[str, ...] = (
@@ -35,6 +35,8 @@ PT_BR_FORBIDDEN_CALQUES: tuple[str, ...] = (
     "não-natalino",
     "nao-natalino",
     "amor de marca",
+    "reais salários",
+    "reais salarios",
 )
 
 GOLD_FEW_SHOT_BY_LOCALE: dict[str, str] = {
@@ -365,6 +367,12 @@ class WritersRoomController(BaseController):
             "'vegetais festivos', 'legumes festivos', 'não-natalino', 'amor de marca') with "
             "natural spoken Brazilian Portuguese, and replace invented vocatives like 'vizinho' "
             "with the peer's real `display_name`.\n"
+            "12. YouTube Packaging (`youtube_title` & `engagement_cta`): set `youtube_title` "
+            "to a punchy, curiosity-driven YouTube Shorts title (45-68 chars, NO '#Shorts' "
+            "tag, natural spoken pt-BR or en-US highlighting the characters' clash — NOT a "
+            "dry newspaper headline). Set `engagement_cta` to 1 short provocative question "
+            "about this episode's debate to spark comments (e.g. 'Enzo tá certo ou viajou "
+            "nessa? Comenta aí! 👇' / 'Is Brad right or completely out of touch? 👇').\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 

@@ -605,3 +605,24 @@ def test_poll_and_notify_publications_skips_seeded_and_notifies_state_changes() 
     assert controller.poll_and_notify_publications() == 1
     assert controller.poll_and_notify_publications() == 0
     assert "✅ YOUTUBE: https://www.youtube.com/shorts/new-1" in messenger.messages[-1]["text"]
+
+
+def test_format_script_review_card_shows_youtube_title_when_present() -> None:
+    """Cartão `/pending` exibe `Título YT:` quando o roteiro define o campo."""
+    from src.dtos.hitl_presenter import format_script_review_card
+
+    card = format_script_review_card(
+        {
+            "episode_key": "ep-yt-card",
+            "locale": "pt-BR",
+            "headline_card": "Manchete editorial",
+            "status": "SCRIPTED",
+            "total_cost_usd": 0.0,
+            "script_json": {
+                "youtube_title": "Salário derretendo e o Enzo achando lindo",
+                "turns": [],
+            },
+        }
+    )
+    assert "Manchete: Manchete editorial" in card
+    assert "Título YT: Salário derretendo e o Enzo achando lindo" in card

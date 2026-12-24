@@ -15,13 +15,16 @@ DECISION_STAMP_LABELS: dict[str, str] = {
 
 def format_script_review_card(episode: dict[str, Any]) -> str:
     """Formata o roteiro completo em cartão legível para revisão no celular."""
+    script_json = episode.get("script_json") or {}
+    yt_title = script_json.get("youtube_title")
+    yt_title_line = f"Título YT: {yt_title}\n" if yt_title else ""
     header = (
         f"Episódio [{episode['locale']}] — {episode['episode_key']}\n"
         f"Manchete: {episode.get('headline_card') or '(sem manchete)'}\n"
+        f"{yt_title_line}"
         f"Status: {episode['status']} | Custo: USD {episode.get('total_cost_usd', 0.0)}\n"
         "---"
     )
-    script_json = episode.get("script_json") or {}
     turn_lines = [
         f"[{turn['index']}] {turn['speaker'].upper()} ({turn['emotion']}): {turn['text']}"
         for turn in script_json.get("turns", [])

@@ -76,6 +76,8 @@ class EpisodeScriptSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     headline_card: str = Field(..., min_length=8, max_length=160)
+    youtube_title: str | None = Field(default=None, min_length=8, max_length=90)
+    engagement_cta: str | None = Field(default=None, min_length=8, max_length=140)
     bgm_mood: str = Field(..., min_length=3, max_length=64)
     turns: list[ScriptTurnSchema] = Field(..., min_length=6, max_length=10)
     catchphrases_used: list[str] = Field(default_factory=list, max_length=6)

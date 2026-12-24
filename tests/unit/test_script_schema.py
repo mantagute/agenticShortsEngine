@@ -266,3 +266,19 @@ def test_consecutive_same_speaker_is_rejected() -> None:
                 "turns": turns,
             }
         )
+
+
+def test_youtube_packaging_fields_are_accepted() -> None:
+    """Aceita `youtube_title` e `engagement_cta` opcionais no contrato do roteiro."""
+    script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Empresa corta vagas junior por causa de IA",
+            "youtube_title": "Demitiu júnior pra IA e o Enzo chamou de eficiência",
+            "engagement_cta": "O Enzo tá certo ou viajou nessa? Comenta!",
+            "bgm_mood": "tense_comedic",
+            "turns": _build_valid_turns(),
+        }
+    )
+
+    assert script.youtube_title == "Demitiu júnior pra IA e o Enzo chamou de eficiência"
+    assert script.engagement_cta == "O Enzo tá certo ou viajou nessa? Comenta!"
