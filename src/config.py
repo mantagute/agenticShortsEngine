@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     r2_access_key_id: str | None = Field(default=None, alias="R2_ACCESS_KEY_ID")
     r2_secret_access_key: str | None = Field(default=None, alias="R2_SECRET_ACCESS_KEY")
     r2_bucket_name: str | None = Field(default=None, alias="R2_BUCKET_NAME")
+    supabase_url: str | None = Field(default=None, alias="SUPABASE_URL")
+    supabase_service_role_key: str | None = Field(
+        default=None,
+        alias="SUPABASE_SERVICE_ROLE_KEY",
+    )
+    supabase_storage_bucket: str = Field(
+        default="ase-media",
+        alias="SUPABASE_STORAGE_BUCKET",
+    )
 
     # TikTok Content Posting API (Inbox/Draft ou Direct Post após aprovação do app)
     tiktok_br_access_token: str | None = Field(default=None, alias="TIKTOK_BR_ACCESS_TOKEN")

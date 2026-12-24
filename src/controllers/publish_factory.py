@@ -5,6 +5,7 @@ from typing import Literal
 from src.config import Settings, get_settings
 from src.connectors.r2_uploader import R2MediaUploader
 from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
+from src.connectors.supabase_uploader import SupabaseMediaUploader
 from src.connectors.youtube_publisher import YouTubePublisher
 from src.ports.publish_port import VideoPublisher
 
@@ -73,8 +74,10 @@ def build_publishers_by_locale(
 
     return publishers_by_locale
 
-def build_media_uploader(settings: Settings | None = None) -> R2MediaUploader | None:
-    """Instancia `R2MediaUploader` quando credenciais R2 + URL pública estão no `.env`."""
+def build_media_uploader(
+    settings: Settings | None = None,
+) -> R2MediaUploader | SupabaseMediaUploader | None:
+    """Instancia R2 ou Supabase Storage quando credenciais estão configuradas no `.env`."""
     cfg = settings or get_settings()
     if (
         cfg.r2_account_id
@@ -89,5 +92,11 @@ def build_media_uploader(settings: Settings | None = None) -> R2MediaUploader | 
             secret_access_key=cfg.r2_secret_access_key,
             bucket_name=cfg.r2_bucket_name,
             public_media_base_url=cfg.public_media_base_url,
+        )
+    if cfg.supabase_url and cfg.supabase_service_role_key:
+        return SupabaseMediaUploader(
+            supabase_url=cfg.supabase_url,
+            service_role_key=cfg.supabase_service_role_key,
+            bucket_name=cfg.supabase_storage_bucket,
         )
     return None

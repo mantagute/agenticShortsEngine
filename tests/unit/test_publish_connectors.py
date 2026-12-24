@@ -9,6 +9,7 @@ import pytest
 from src.config import Settings
 from src.connectors.r2_uploader import R2MediaUploader
 from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
+from src.connectors.supabase_uploader import SupabaseMediaUploader
 from src.connectors.youtube_publisher import YouTubePublisher
 from src.controllers.publish_factory import build_media_uploader, build_publishers_by_locale
 from src.errors import ProviderCallError
@@ -378,3 +379,55 @@ def test_build_media_uploader_opt_in() -> None:
     )
     uploader = build_media_uploader(settings_r2)
     assert isinstance(uploader, R2MediaUploader)
+
+    settings_supabase = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql://x",
+        INTERNAL_TOKEN="tok",
+        SUPABASE_URL="https://proj.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY="sb-secret-key",
+        SUPABASE_STORAGE_BUCKET="ase-media",
+    )
+    sb_uploader = build_media_uploader(settings_supabase)
+    assert isinstance(sb_uploader, SupabaseMediaUploader)
+
+
+def test_supabase_media_uploader_uploads_with_upsert_and_returns_public_url(
+    tmp_path: Path,
+) -> None:
+    """Envia `.mp4` com `x-upsert: true` para o Supabase Storage e retorna URL pública."""
+    video_path = tmp_path / "final.mp4"
+    video_path.write_bytes(b"fake-sb-mp4-bytes")
+    captured: dict[str, str] = {}
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers.get("authorization", "")
+        captured["apikey"] = request.headers.get("apikey", "")
+        captured["content_type"] = request.headers.get("content-type", "")
+        captured["x_upsert"] = request.headers.get("x-upsert", "")
+        return httpx2.Response(200, json={"Key": "ase-media/episodes/ep-sb/final.mp4"})
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        uploader = SupabaseMediaUploader(
+            supabase_url="https://proj.supabase.co/",
+            service_role_key="sb-service-key",
+            bucket_name="ase-media",
+            http_client=mock_client,
+        )
+        public_url = uploader.upload_episode_video("ep-sb", video_path)
+
+    assert captured["method"] == "POST"
+    assert (
+        captured["url"]
+        == "https://proj.supabase.co/storage/v1/object/ase-media/episodes/ep-sb/final.mp4"
+    )
+    assert captured["authorization"] == "Bearer sb-service-key"
+    assert captured["apikey"] == "sb-service-key"
+    assert captured["content_type"] == "video/mp4"
+    assert captured["x_upsert"] == "true"
+    assert (
+        public_url
+        == "https://proj.supabase.co/storage/v1/object/public/ase-media/episodes/ep-sb/final.mp4"
+    )
