@@ -161,18 +161,41 @@ export function buildSpriteAssetPath(
   return `sprites/${speaker}/${emotion}_${mouthState}.png`;
 }
 
+/** Largura/altura (px locais) de cada sprite do trio no palco. */
+export const STAGE_SPRITE_SIZE = 680;
+
 /**
- * Deslocamento horizontal (em px locais antes do `scale`) para centralizar cada
- * personagem do trio em `x = 540px`.
- *
- * Cada slot da bancada ocupa `680 - 125 - 125 = 430px` de pitch horizontal, logo os
- * centros ficam em `-430` (`intelectual`), `0` (`ira`) e `+430` (`caotico`).
+ * Pitch (distância entre centros) usado em planos fechados (`closeup`, `split`, `cutaway`):
+ * vizinhos ficam afastados o suficiente para só o ombro aparecer nas bordas.
  */
-export const SPEAKER_CENTER_PAN_X: Record<SpeakerId, number> = {
-  intelectual: 430,
+export const CLOSE_SHOT_PITCH = 430;
+
+/**
+ * Pitch do plano aberto (`medium`): o trio se aproxima (ombros sobrepostos) para
+ * permitir zoom maior sem cortar os rostos de quem fica nas laterais.
+ */
+export const MEDIUM_SHOT_PITCH = 330;
+
+/** Zoom do plano aberto (`medium`) com o trio aproximado em `MEDIUM_SHOT_PITCH`. */
+export const MEDIUM_SHOT_SCALE = 1.18;
+
+/** Lado de cada personagem na bancada (`+1` esquerda, `0` centro, `-1` direita). */
+const SPEAKER_PAN_SIGN: Record<SpeakerId, number> = {
+  intelectual: 1,
   ira: 0,
-  caotico: -430,
+  caotico: -1,
 };
+
+/**
+ * Deslocamento horizontal (px locais antes do `scale`) que centraliza `speaker` em `x = 540px`.
+ *
+ * @param speaker Persona a centralizar.
+ * @param pitch Distância atual entre os centros do trio.
+ * @returns `panX` correspondente.
+ */
+export function speakerCenterPanX(speaker: SpeakerId, pitch: number): number {
+  return SPEAKER_PAN_SIGN[speaker] * pitch;
+}
 
 /**
  * Calcula zoom e deslocamento horizontal da câmera virtual sobre o trio ancorado.
@@ -194,27 +217,31 @@ export function computeCameraTransform(
   if (isInReactionCutaway(turn, currentMs) && turn.reactionCutaway !== null) {
     return {
       scale: 1.64,
-      panX: SPEAKER_CENTER_PAN_X[turn.reactionCutaway.speaker],
+      panX: speakerCenterPanX(turn.reactionCutaway.speaker, CLOSE_SHOT_PITCH),
+      pitch: CLOSE_SHOT_PITCH,
     };
   }
 
   if (turn.cameraShot === "closeup") {
     return {
       scale: 1.56,
-      panX: SPEAKER_CENTER_PAN_X[turn.speaker],
+      panX: speakerCenterPanX(turn.speaker, CLOSE_SHOT_PITCH),
+      pitch: CLOSE_SHOT_PITCH,
     };
   }
 
   if (turn.cameraShot === "split") {
     return {
       scale: 1.24,
-      panX: Math.round(SPEAKER_CENTER_PAN_X[turn.speaker] * 0.52),
+      panX: Math.round(speakerCenterPanX(turn.speaker, CLOSE_SHOT_PITCH) * 0.52),
+      pitch: CLOSE_SHOT_PITCH,
     };
   }
 
   return {
-    scale: 0.96,
+    scale: MEDIUM_SHOT_SCALE,
     panX: 0,
+    pitch: MEDIUM_SHOT_PITCH,
   };
 }
 
@@ -231,7 +258,8 @@ export function computeCameraTransformForTurnEnd(turn: TurnProp): CameraTransfor
   if (turn.reactionCutaway !== null) {
     return {
       scale: 1.64,
-      panX: SPEAKER_CENTER_PAN_X[turn.reactionCutaway.speaker],
+      panX: speakerCenterPanX(turn.reactionCutaway.speaker, CLOSE_SHOT_PITCH),
+      pitch: CLOSE_SHOT_PITCH,
     };
   }
   return computeCameraTransform(turn, turn.startMs);

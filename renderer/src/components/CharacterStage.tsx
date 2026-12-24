@@ -17,6 +17,7 @@ import {
   computeCameraTransformForTurnEnd,
   isInReactionCutaway,
   resolveMouthState,
+  STAGE_SPRITE_SIZE,
 } from "../utils/timeline";
 
 /** Propriedades esperadas pelo componente `CharacterStage`. */
@@ -58,7 +59,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
     fromCamera = computeCameraTransformForTurnEnd(previousTurn);
   } else {
     transitionStartFrame = Math.floor((activeTurn.startMs / 1000) * fps);
-    fromCamera = { scale: targetCamera.scale - 0.06, panX: targetCamera.panX };
+    fromCamera = { ...targetCamera, scale: targetCamera.scale - 0.06 };
   }
 
   const localFrame = Math.max(0, frame - transitionStartFrame);
@@ -70,6 +71,8 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
 
   const currentScale = fromCamera.scale + (targetCamera.scale - fromCamera.scale) * cameraSpring;
   const currentPanX = fromCamera.panX + (targetCamera.panX - fromCamera.panX) * cameraSpring;
+  const currentPitch = fromCamera.pitch + (targetCamera.pitch - fromCamera.pitch) * cameraSpring;
+  const memberMarginPx = -(STAGE_SPRITE_SIZE - currentPitch) / 2;
 
   const spotlightSpeaker =
     inCutaway && activeTurn.reactionCutaway !== null
@@ -123,8 +126,8 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
             <div
               key={speakerId}
               style={{
-                marginLeft: -125,
-                marginRight: -125,
+                marginLeft: memberMarginPx,
+                marginRight: memberMarginPx,
                 zIndex: isSpotlight ? 5 : 2,
                 transformOrigin: "50% 100%",
                 transform: `translateY(${vocalBouncePx}px) scale(${memberScale}) scaleY(${blinkScaleY})`,
@@ -135,7 +138,12 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
             >
               <Img
                 src={staticFile(spritePath)}
-                style={{ width: 680, height: 680, objectFit: "contain", display: "block" }}
+                style={{
+                  width: STAGE_SPRITE_SIZE,
+                  height: STAGE_SPRITE_SIZE,
+                  objectFit: "contain",
+                  display: "block",
+                }}
               />
             </div>
           );

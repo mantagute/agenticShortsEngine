@@ -171,4 +171,6 @@ export type CameraTransform = {
   scale: number;
   /** Deslocamento horizontal em pixels para enquadrar o falante ou par ativo. */
   panX: number;
+  /** Distância horizontal (px locais, antes do `scale`) entre os centros do trio. */
+  pitch: number;
 };
