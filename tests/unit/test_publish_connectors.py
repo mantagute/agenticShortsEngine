@@ -510,3 +510,32 @@ def test_facebook_reels_publisher_verify_credentials_returns_page_name() -> None
         "page_id": "page-1",
         "page_name": "Mesa do Caos",
     }
+
+
+def test_supabase_media_uploader_deletes_episode_video() -> None:
+    """Envia `DELETE` autenticado para liberar espaço no bucket após o Reel publicar."""
+    captured: dict[str, str] = {}
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers.get("authorization", "")
+        captured["apikey"] = request.headers.get("apikey", "")
+        return httpx2.Response(200)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        uploader = SupabaseMediaUploader(
+            supabase_url="https://proj.supabase.co/",
+            service_role_key="sb-service-key",
+            bucket_name="ase-media",
+            http_client=mock_client,
+        )
+        uploader.delete_episode_video("ep-sb")
+
+    assert captured["method"] == "DELETE"
+    assert (
+        captured["url"]
+        == "https://proj.supabase.co/storage/v1/object/ase-media/episodes/ep-sb/final.mp4"
+    )
+    assert captured["authorization"] == "Bearer sb-service-key"
+    assert captured["apikey"] == "sb-service-key"

@@ -11,7 +11,7 @@ from src.connectors.social_publishers import (
 )
 from src.connectors.supabase_uploader import SupabaseMediaUploader
 from src.connectors.youtube_publisher import YouTubePublisher
-from src.ports.publish_port import VideoPublisher
+from src.ports.publish_port import PublicMediaUploader, VideoPublisher
 
 
 def build_publishers_by_locale(
@@ -103,7 +103,7 @@ def build_publishers_by_locale(
 
 def build_media_uploader(
     settings: Settings | None = None,
-) -> R2MediaUploader | SupabaseMediaUploader | None:
+) -> PublicMediaUploader | None:
     """Instancia R2 ou Supabase Storage quando credenciais estão configuradas no `.env`."""
     cfg = settings or get_settings()
     if (

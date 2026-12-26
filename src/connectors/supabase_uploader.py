@@ -71,3 +71,36 @@ class SupabaseMediaUploader:
                 client.close()
 
         return f"{self.supabase_url}/storage/v1/object/public/{self.bucket_name}/{object_key}"
+
+    def delete_episode_video(self, episode_key: str) -> None:
+        """Remove `episodes/<key>/final.mp4` do bucket após a Meta copiar o arquivo."""
+        object_key = f"episodes/{episode_key}/final.mp4"
+        delete_url = f"{self.supabase_url}/storage/v1/object/{self.bucket_name}/{object_key}"
+
+        client = self._client or httpx2.Client(timeout=SUPABASE_HTTP_TIMEOUT)
+        should_close = self._client is None
+        try:
+            response = client.delete(
+                delete_url,
+                headers={
+                    "Authorization": f"Bearer {self.service_role_key}",
+                    "apikey": self.service_role_key,
+                },
+            )
+            if response.status_code >= 400 and response.status_code != 404:
+                raise ProviderCallError(
+                    provider_name=self.provider_name,
+                    message=f"HTTP {response.status_code}: {response.text[:400]}",
+                    status_code=response.status_code,
+                    is_rate_limit=(response.status_code == 429),
+                )
+        except ProviderCallError:
+            raise
+        except httpx2.HTTPError as delete_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"Supabase Storage delete failed: {delete_error}",
+            ) from delete_error
+        finally:
+            if should_close:
+                client.close()

@@ -252,10 +252,14 @@ def test_publish_controller_uploads_to_r2_before_instagram_publish(tmp_path: Pat
     class _FakeR2Uploader:
         def __init__(self) -> None:
             self.uploads: list[tuple[str, Path]] = []
+            self.deleted: list[str] = []
 
         def upload_episode_video(self, episode_key: str, video_path: Path) -> str:
             self.uploads.append((episode_key, video_path))
             return f"https://media.r2.dev/episodes/{episode_key}/final.mp4"
+
+        def delete_episode_video(self, episode_key: str) -> None:
+            self.deleted.append(episode_key)
 
     class _HealthyInstagramStub:
         platform: PlatformId = "instagram"
@@ -296,6 +300,7 @@ def test_publish_controller_uploads_to_r2_before_instagram_publish(tmp_path: Pat
         result = controller.publish_episode(episode_key)
 
         assert r2_stub.uploads == [(episode_key, video_path)]
+        assert r2_stub.deleted == [episode_key]
         assert ig_stub.last_request is not None
         assert (
             ig_stub.last_request.public_video_url

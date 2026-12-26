@@ -8,7 +8,7 @@ abre o circuit breaker correspondente e continua publicando nas demais redes.
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from src.connectors.news_preview_connector import KNOWN_SITE_NAMES
@@ -23,7 +23,7 @@ from src.models.episode import Episode
 from src.models.episode_status import EpisodeStatus
 from src.models.provider import ProviderCapability
 from src.models.publication import EpisodePublication
-from src.ports.publish_port import PublishVideoRequest, VideoPublisher
+from src.ports.publish_port import PublicMediaUploader, PublishVideoRequest, VideoPublisher
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.provider_repository import ProviderRepository
 from src.repositories.publication_repository import PublicationRepository
@@ -38,13 +38,6 @@ CTA_BY_LOCALE: dict[str, str] = {
     "pt-BR": "Quem tem razão nessa discussão? Comenta aí! 👇",
     "en-US": "Who's right here? Drop your take below! 👇",
 }
-
-class PublicMediaUploader(Protocol):
-    """Contrato mínimo para hospedar `.mp4` em URL HTTPS pública (ex.: R2)."""
-
-    def upload_episode_video(self, episode_key: str, video_path: Path) -> str:
-        """Sobe o vídeo e retorna a URL HTTPS pública."""
-        ...
 
 class PublishController(BaseController):
     """Orquestra cross-post idempotente, circuit breaker `PUBLISH` e FinOps."""
@@ -195,6 +188,17 @@ class PublishController(BaseController):
                 episode_id=episode.id,
             )
             self.session.commit()
+            if publisher.platform == "instagram" and self.media_uploader is not None:
+                delete_fn = getattr(self.media_uploader, "delete_episode_video", None)
+                if callable(delete_fn):
+                    try:
+                        delete_fn(episode.episode_key)
+                    except Exception as cleanup_error:  # noqa: BLE001
+                        self.logger.warning(
+                            "Remote media cleanup failed for episode '%s': %s",
+                            episode.episode_key,
+                            cleanup_error,
+                        )
             results_summary.append(
                 {
                     "platform": publisher.platform,

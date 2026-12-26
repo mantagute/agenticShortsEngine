@@ -43,3 +43,11 @@ class VideoPublisher(Protocol):
     def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
         """Executa o upload do vídeo e retorna o ID e URL externos publicados."""
         ...
+
+
+class PublicMediaUploader(Protocol):
+    """Contrato mínimo para hospedar `.mp4` em URL HTTPS pública (ex.: Supabase/R2)."""
+
+    def upload_episode_video(self, episode_key: str, video_path: Path) -> str:
+        """Sobe o vídeo e retorna a URL HTTPS pública."""
+        ...

@@ -51,13 +51,24 @@ curl -s http://127.0.0.1:8000/health
 docker compose --profile prod logs -f telegram-bot
 docker compose --profile prod logs -f pipeline-worker
 
-# Atalhos manuais em um episódio específico
+# Atalhos manuais em um episódio específico / diagnóstico de credenciais
 docker compose --profile prod exec pipeline-worker python -m src.workers.pipeline_worker --resynth <EPISODE_KEY>
 docker compose --profile prod exec pipeline-worker python -m src.workers.pipeline_worker --rerender <EPISODE_KEY>
+docker compose --profile prod exec pipeline-worker python -m src.workers.pipeline_worker --publish-check
+docker compose --profile prod exec pipeline-worker python -m src.workers.pipeline_worker --publish <EPISODE_KEY>
 
-# Atualizar versão após git push
+# Atualizar versão manualmente (normalmente feito pelo CD automático)
 git pull && docker compose --profile prod up -d --build
 ```
+
+### CD Automático (`.github/workflows/cd.yml`)
+
+A cada `git push origin main`, o GitHub Actions executa primeiro o **CI** (`ruff`, `pytest` no Postgres 16 e `tsc --noEmit`). Quando fica verde, dispara o **CD** via SSH na VPS (`git reset --hard origin/main`, `docker compose --profile prod up -d --build` e verificação de `http://127.0.0.1:8000/health`).
+
+Secrets necessários em **Settings → Secrets and variables → Actions**:
+- `VPS_HOST` — IP público da VPS
+- `VPS_USER` — usuário SSH (ex.: `azureuser`)
+- `VPS_SSH_KEY` — chave privada SSH completa (`.pem`)
 
 ---
 
@@ -69,22 +80,15 @@ Cada projeto GCP entrega **10.000 unidades/dia gratuitas**. Como 1 upload consom
 2. Em cada um, ative **YouTube Data API v3**.
 3. Configure a **Tela de permissão OAuth** (modo *External*, adicione sua conta Google em *Test users*).
 4. Crie uma credencial **OAuth Client ID** tipo **Desktop app** (`client_id` + `client_secret`).
-5. Gere o `refresh_token` localmente (uma única vez por canal) com os escopos:
-   - `https://www.googleapis.com/auth/youtube.upload`
-   - `https://www.googleapis.com/auth/youtube.force-ssl` *(para `commentThreads.list` e `videos.list`)*
+5. Gere o `refresh_token` localmente (uma única vez por canal) com o script [scripts/youtube_oauth_token.py](../scripts/youtube_oauth_token.py):
 
-```python
-# Snippet avulso (instale google-auth-oauthlib apenas localmente para gerar o token)
-from google_auth_oauthlib.flow import InstalledAppFlow
-
-SCOPES = [
-    "https://www.googleapis.com/auth/youtube.upload",
-    "https://www.googleapis.com/auth/youtube.force-ssl",
-]
-flow = InstalledAppFlow.from_client_secrets_file("client_secret.json", SCOPES)
-creds = flow.run_local_server(port=0)
-print("REFRESH_TOKEN=", creds.refresh_token)
+```bash
+.venv/bin/pip install google-auth-oauthlib
+.venv/bin/python scripts/youtube_oauth_token.py ~/Downloads/client_secret_br.json --locale br
+.venv/bin/python scripts/youtube_oauth_token.py ~/Downloads/client_secret_us.json --locale us
 ```
+
+> **Dica (token permanente):** publique a tela de consentimento OAuth no GCP (*Branding* → Página inicial, Política de Privacidade e Domínios autorizados → *Público-alvo* → **Publicar app**) **antes** de gerar o `refresh_token` para evitar a expiração de 7 dias do modo *Testing*. Caso tenha criado uma *Brand Account*, selecione-a na 2ª tela do login Google.
 
 6. Preencha no `.env`:
    ```dotenv
@@ -111,19 +115,51 @@ print("REFRESH_TOKEN=", creds.refresh_token)
 
 ---
 
-## 4. Instagram Reels (Meta Graph API + Cloudflare R2)
+## 4. Instagram Reels & Facebook Reels (Meta Graph API)
 
-A Meta exige uma **URL HTTPS pública** para puxar o `.mp4`:
+### Hospedagem temporária do `.mp4` para o Instagram Reels
+A Meta exige uma **URL HTTPS pública** para puxar o `.mp4` (depois que o Reel publica, o arquivo pode ser apagado sem afetar o vídeo). O `build_media_uploader()` suporta duas opções *opt-in*:
 
-1. Crie um bucket gratuito no **Cloudflare R2** (`10 GB` grátis, zero taxa de egresso) e exponha a pasta `episodes/` via domínio público ou `r2.dev` (`PUBLIC_MEDIA_BASE_URL`).
-2. Converta o Instagram para conta **Creator/Business** e vincule a uma Página do Facebook.
-3. No [Meta for Developers](https://developers.facebook.com/), crie um app *Business*, ative **Instagram Graph API** e gere um **System User Token** (longa duração) com permissões `instagram_basic`, `instagram_content_publish` e `pages_read_engagement`.
-4. Obtenha o `INSTAGRAM_BR_ACCOUNT_ID` e preencha no `.env`:
+- **Opção A — Supabase Storage (100% grátis, sem cartão):**
+  1. Crie um projeto no [Supabase](https://supabase.com/), vá em **Storage → New bucket**, crie **`ase-media`** com **Public bucket = ON**.
+  2. Preencha no `.env`:
+     ```dotenv
+     SUPABASE_URL=https://seu-projeto.supabase.co
+     SUPABASE_SERVICE_ROLE_KEY=sua_service_role_ou_secret_key
+     SUPABASE_STORAGE_BUCKET=ase-media
+     ```
+     *(O `PublishController` apaga automaticamente `episodes/<key>/final.mp4` do bucket logo após o Reel publicar no Instagram, mantendo o uso dentro do free tier de 1 GB.)*
+- **Opção B — Cloudflare R2 (`10 GB` grátis, zero egresso, exige cartão):**
+  ```dotenv
+  PUBLIC_MEDIA_BASE_URL=https://media.seudominio.com
+  R2_ACCOUNT_ID=...
+  R2_ACCESS_KEY_ID=...
+  R2_SECRET_ACCESS_KEY=...
+  R2_BUCKET_NAME=ase-media
+  ```
+
+### App Meta & System User Token (serve para Instagram + Facebook BR e US)
+1. Converta cada conta Instagram para **Profissional (Creator/Business)** e vincule a uma Página do Facebook.
+2. No [Meta for Developers](https://developers.facebook.com/), crie 1 app *Business* (`ASE Reels`) e adicione os casos de uso **Instagram** (`Manage messaging & content on Instagram`) e **Pages** (`Manage everything on your Page`).
+3. No **Meta Business Suite → Users → System users**, crie `ase-publisher` (Admin), atribua o App, as Páginas e as contas Instagram em *Assign assets* e gere 1 token permanente (`Expiry: Never`) com as 5 permissões:
+   - `instagram_basic`
+   - `instagram_content_publish`
+   - `pages_show_list`
+   - `pages_read_engagement`
+   - `pages_manage_posts` *(publicação direta de Facebook Reels)*
+4. Preencha no `.env` (o `FacebookReelsPublisher` envia os bytes direto para `rupload.facebook.com`, sem consumir banda do Supabase/R2):
    ```dotenv
-   PUBLIC_MEDIA_BASE_URL=https://media.seudominio.com
    INSTAGRAM_BR_ACCOUNT_ID=...
    INSTAGRAM_BR_ACCESS_TOKEN=...
+   INSTAGRAM_US_ACCOUNT_ID=...
+   INSTAGRAM_US_ACCESS_TOKEN=...
+
+   FACEBOOK_BR_PAGE_ID=...
+   FACEBOOK_BR_ACCESS_TOKEN=...
+   FACEBOOK_US_PAGE_ID=...
+   FACEBOOK_US_ACCESS_TOKEN=...
    ```
+   *(Valide todas as contas com `--publish-check` no `pipeline-worker`.)*
 
 ---
 
@@ -131,4 +167,5 @@ A Meta exige uma **URL HTTPS pública** para puxar o `.mp4`:
 
 - **Antes do go-live:** se o token do `@BotFather` já foi colado em chats/logs de desenvolvimento, envie `/revoke` no `@BotFather`, gere um novo token e atualize apenas o `.env` da VPS.
 - **Push agendado:** o `telegram-bot` envia automaticamente roteiros (`SCRIPTED`) e vídeos (`AWAITING_APPROVAL`) **2× ao dia (`09:00` e `21:00` em `America/Sao_Paulo`)**.
-- **Comandos sob demanda:** `/pending`, `/videos`, `/edit <episode_key> <idx> <texto>`, `/cancel`.
+- **Push de publicações:** assim que um episódio conclui ou falha em alguma rede, o bot notifica automaticamente no chat com os links (sem repetir após restart graças ao `seed_notified_publications()`).
+- **Comandos sob demanda:** `/pending`, `/videos`, `/publications`, `/edit <episode_key> <idx> <texto>`, `/cancel`.
