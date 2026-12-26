@@ -74,10 +74,13 @@ class Settings(BaseSettings):
     facebook_us_access_token: str | None = Field(default=None, alias="FACEBOOK_US_ACCESS_TOKEN")
 
     # TikTok Content Posting API (Inbox/Draft ou Direct Post após aprovação do app)
+    tiktok_client_key: str | None = Field(default=None, alias="TIKTOK_CLIENT_KEY")
+    tiktok_client_secret: str | None = Field(default=None, alias="TIKTOK_CLIENT_SECRET")
     tiktok_br_access_token: str | None = Field(default=None, alias="TIKTOK_BR_ACCESS_TOKEN")
+    tiktok_br_refresh_token: str | None = Field(default=None, alias="TIKTOK_BR_REFRESH_TOKEN")
     tiktok_us_access_token: str | None = Field(default=None, alias="TIKTOK_US_ACCESS_TOKEN")
+    tiktok_us_refresh_token: str | None = Field(default=None, alias="TIKTOK_US_REFRESH_TOKEN")
     tiktok_publish_mode: str = Field(default="draft", alias="TIKTOK_PUBLISH_MODE")
-
 
 @lru_cache
 def get_settings() -> Settings:

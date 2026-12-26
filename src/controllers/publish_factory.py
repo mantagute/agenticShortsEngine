@@ -35,6 +35,7 @@ def build_publishers_by_locale(
             cfg.facebook_br_page_id,
             cfg.facebook_br_access_token,
             cfg.tiktok_br_access_token,
+            cfg.tiktok_br_refresh_token,
         ),
         (
             "en-US",
@@ -47,6 +48,7 @@ def build_publishers_by_locale(
             cfg.facebook_us_page_id,
             cfg.facebook_us_access_token,
             cfg.tiktok_us_access_token,
+            cfg.tiktok_us_refresh_token,
         ),
     ]
 
@@ -62,6 +64,7 @@ def build_publishers_by_locale(
         fb_id,
         fb_token,
         tt_token,
+        tt_refresh,
     ) in locale_specs:
         active_publishers: list[VideoPublisher] = []
         if yt_id and yt_secret and yt_refresh:
@@ -89,12 +92,18 @@ def build_publishers_by_locale(
                     access_token=fb_token,
                 )
             )
-        if tt_token:
+        has_tiktok_refresh = bool(
+            cfg.tiktok_client_key and cfg.tiktok_client_secret and tt_refresh
+        )
+        if tt_token or has_tiktok_refresh:
             active_publishers.append(
                 TikTokPublisher(
                     locale_tag=tag,
-                    access_token=tt_token,
+                    access_token=tt_token or "",
                     publish_mode=tiktok_mode,
+                    client_key=cfg.tiktok_client_key,
+                    client_secret=cfg.tiktok_client_secret,
+                    refresh_token=tt_refresh,
                 )
             )
         publishers_by_locale[locale] = active_publishers

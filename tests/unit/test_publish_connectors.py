@@ -539,3 +539,71 @@ def test_supabase_media_uploader_deletes_episode_video() -> None:
     )
     assert captured["authorization"] == "Bearer sb-service-key"
     assert captured["apikey"] == "sb-service-key"
+
+
+def test_tiktok_publisher_refreshes_token_and_verifies_credentials(tmp_path: Path) -> None:
+    """Renova `access_token` via `refresh_token`, consulta `user/info` e envia em draft."""
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if request.method == "POST" and url == "https://open.tiktokapis.com/v2/oauth/token/":
+            return httpx2.Response(
+                200,
+                json={"access_token": "tt-fresh-1", "refresh_token": "tt-ref-rotated"},
+            )
+        if request.method == "GET" and url.startswith("https://open.tiktokapis.com/v2/user/info/"):
+            assert request.headers.get("authorization") == "Bearer tt-fresh-1"
+            return httpx2.Response(
+                200,
+                json={"data": {"user": {"open_id": "oid-1", "display_name": "Mesa do Caos"}}},
+            )
+        if request.method == "POST" and url.endswith("/v2/post/publish/inbox/video/init/"):
+            assert request.headers.get("authorization") == "Bearer tt-fresh-1"
+            return httpx2.Response(
+                200,
+                json={
+                    "data": {
+                        "publish_id": "tt-ref-99",
+                        "upload_url": "https://tt.upload/slot-ref",
+                    }
+                },
+            )
+        if request.method == "PUT" and url == "https://tt.upload/slot-ref":
+            return httpx2.Response(200)
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        publisher = TikTokPublisher(
+            locale_tag="br",
+            publish_mode="draft",
+            client_key="ck-1",
+            client_secret="cs-1",
+            refresh_token="rt-old",
+            http_client=mock_client,
+        )
+        info = publisher.verify_credentials()
+        result = publisher.publish_video(_sample_request(tmp_path))
+
+    assert info == {
+        "provider": "tiktok_v2:br",
+        "open_id": "oid-1",
+        "display_name": "Mesa do Caos",
+    }
+    assert publisher.refresh_token == "tt-ref-rotated"
+    assert result.platform == "tiktok"
+    assert result.external_video_id == "tt-ref-99"
+
+
+def test_build_publishers_by_locale_enables_tiktok_via_refresh_token() -> None:
+    """Factory ativa `TikTokPublisher` quando há `client_key`, `client_secret` e `refresh_token`."""
+    settings = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql://x",
+        INTERNAL_TOKEN="tok",
+        TIKTOK_CLIENT_KEY="ck",
+        TIKTOK_CLIENT_SECRET="cs",
+        TIKTOK_BR_REFRESH_TOKEN="rt-br",
+    )
+    publishers = build_publishers_by_locale(settings)
+
+    assert [pub.platform for pub in publishers["pt-BR"]] == ["tiktok"]

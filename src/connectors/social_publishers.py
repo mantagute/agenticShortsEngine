@@ -10,6 +10,8 @@ from src.ports.publish_port import PlatformId, PublishedVideoResult, PublishVide
 
 META_GRAPH_BASE_URL = "https://graph.facebook.com/v21.0"
 TIKTOK_API_BASE_URL = "https://open.tiktokapis.com"
+TIKTOK_OAUTH_TOKEN_URL = f"{TIKTOK_API_BASE_URL}/v2/oauth/token/"
+TIKTOK_USER_INFO_URL = f"{TIKTOK_API_BASE_URL}/v2/user/info/"
 SOCIAL_HTTP_TIMEOUT = httpx2.Timeout(120.0, connect=10.0)
 
 class InstagramReelsPublisher:
@@ -163,15 +165,83 @@ class TikTokPublisher:
     def __init__(
         self,
         locale_tag: str,
-        access_token: str,
+        access_token: str = "",
         publish_mode: Literal["draft", "direct"] = "draft",
+        client_key: str | None = None,
+        client_secret: str | None = None,
+        refresh_token: str | None = None,
         http_client: httpx2.Client | None = None,
     ) -> None:
-        """Configura token OAuth do TikTok e modo de envio (`draft` recomendado sem audit)."""
+        """Configura credenciais OAuth do TikTok (`refresh_token` renova o token de 24h)."""
         self.provider_name = f"tiktok_v2:{locale_tag.lower()}"
         self.access_token = access_token
         self.publish_mode = publish_mode
+        self.client_key = client_key
+        self.client_secret = client_secret
+        self.refresh_token = refresh_token
         self._client = http_client
+
+    def _resolve_access_token(self, client: httpx2.Client) -> str:
+        """Renova o `access_token` via `refresh_token` quando configurado."""
+        if self.client_key and self.client_secret and self.refresh_token:
+            resp = client.post(
+                TIKTOK_OAUTH_TOKEN_URL,
+                data={
+                    "client_key": self.client_key,
+                    "client_secret": self.client_secret,
+                    "grant_type": "refresh_token",
+                    "refresh_token": self.refresh_token,
+                },
+            )
+            self._check_response(resp)
+            payload = resp.json()
+            token = str(payload.get("access_token", "")).strip()
+            if not token:
+                raise ProviderCallError(
+                    provider_name=self.provider_name,
+                    message=f"TikTok OAuth refresh returned no access_token: {payload}",
+                )
+            rotated = str(payload.get("refresh_token", "")).strip()
+            if rotated:
+                self.refresh_token = rotated
+            return token
+
+        if self.access_token:
+            return self.access_token
+
+        raise ProviderCallError(
+            provider_name=self.provider_name,
+            message="TikTok credentials missing: configure refresh_token or access_token.",
+        )
+
+    def verify_credentials(self) -> dict[str, str]:
+        """Valida OAuth2 do TikTok consultando `open_id` e `display_name` do usuário."""
+        client = self._client or httpx2.Client(timeout=SOCIAL_HTTP_TIMEOUT)
+        should_close = self._client is None
+        try:
+            token = self._resolve_access_token(client)
+            response = client.get(
+                TIKTOK_USER_INFO_URL,
+                headers={"Authorization": f"Bearer {token}"},
+                params={"fields": "open_id,display_name"},
+            )
+            self._check_response(response)
+            user = response.json().get("data", {}).get("user", {})
+            return {
+                "provider": self.provider_name,
+                "open_id": str(user.get("open_id", "")),
+                "display_name": str(user.get("display_name", "")),
+            }
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, ValueError) as verify_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"TikTok credential check failed: {verify_error}",
+            ) from verify_error
+        finally:
+            if should_close:
+                client.close()
 
     def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
         """Inicializa sessão `FILE_UPLOAD` e envia os bytes do `.mp4` ao TikTok."""
@@ -211,9 +281,10 @@ class TikTokPublisher:
         client = self._client or httpx2.Client(timeout=SOCIAL_HTTP_TIMEOUT)
         should_close = self._client is None
         try:
+            token = self._resolve_access_token(client)
             init_resp = client.post(
                 f"{TIKTOK_API_BASE_URL}{endpoint_path}",
-                headers={"Authorization": f"Bearer {self.access_token}"},
+                headers={"Authorization": f"Bearer {token}"},
                 json=init_payload,
             )
             self._check_response(init_resp)
