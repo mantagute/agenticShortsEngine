@@ -1,6 +1,8 @@
 """Conectores oficiais multi-plataforma para Instagram Reels e TikTok."""
 
+import json
 import time
+from pathlib import Path
 from typing import Literal
 
 import httpx2
@@ -170,6 +172,7 @@ class TikTokPublisher:
         client_key: str | None = None,
         client_secret: str | None = None,
         refresh_token: str | None = None,
+        token_cache_path: Path | None = None,
         http_client: httpx2.Client | None = None,
     ) -> None:
         """Configura credenciais OAuth do TikTok (`refresh_token` renova o token de 24h)."""
@@ -178,12 +181,60 @@ class TikTokPublisher:
         self.publish_mode = publish_mode
         self.client_key = client_key
         self.client_secret = client_secret
+        self._initial_refresh_token = refresh_token
         self.refresh_token = refresh_token
+        self.token_cache_path = token_cache_path
         self._client = http_client
 
+    def _load_cached_tokens(self) -> dict[str, object] | None:
+        """Lê tokens salvos no disco caso correspondam ao mesmo seed do `.env`."""
+        if self.token_cache_path is None or not self.token_cache_path.exists():
+            return None
+        try:
+            data = json.loads(self.token_cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        # Se o operador atualizou o `refresh_token` no `.env`, descarta o cache antigo.
+        if data.get("seed_refresh_token") != self._initial_refresh_token:
+            return None
+        return data
+
+    def _save_cached_tokens(
+        self,
+        access_token: str,
+        refresh_token: str,
+        expires_in: int,
+    ) -> None:
+        """Persiste atomicamente o par de tokens para não perder o `refresh_token` rotacionado."""
+        if self.token_cache_path is None:
+            return
+        self.token_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "seed_refresh_token": self._initial_refresh_token,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "expires_at": time.time() + max(60, expires_in),
+        }
+        tmp_path = self.token_cache_path.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+        tmp_path.replace(self.token_cache_path)
+
     def _resolve_access_token(self, client: httpx2.Client) -> str:
-        """Renova o `access_token` via `refresh_token` quando configurado."""
+        """Reutiliza `access_token` em cache ou renova via `refresh_token` persistido."""
         if self.client_key and self.client_secret and self.refresh_token:
+            cached = self._load_cached_tokens()
+            if cached is not None:
+                cached_refresh = str(cached.get("refresh_token", "")).strip()
+                if cached_refresh:
+                    self.refresh_token = cached_refresh
+                cached_access = str(cached.get("access_token", "")).strip()
+                raw_expires_at = cached.get("expires_at", 0)
+                expires_at = float(raw_expires_at) if isinstance(raw_expires_at, int | float) else 0
+                if cached_access and expires_at > time.time() + 300:
+                    return cached_access
+
             resp = client.post(
                 TIKTOK_OAUTH_TOKEN_URL,
                 data={
@@ -204,6 +255,9 @@ class TikTokPublisher:
             rotated = str(payload.get("refresh_token", "")).strip()
             if rotated:
                 self.refresh_token = rotated
+            raw_expires_in = payload.get("expires_in", 86400)
+            expires_in = int(raw_expires_in) if isinstance(raw_expires_in, int | float) else 86400
+            self._save_cached_tokens(token, self.refresh_token, expires_in)
             return token
 
         if self.access_token:

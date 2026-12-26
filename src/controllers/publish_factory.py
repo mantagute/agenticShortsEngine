@@ -1,5 +1,6 @@
 """Factory opt-in de publicadores multi-plataforma por locale (`pt-BR` e `en-US`)."""
 
+from pathlib import Path
 from typing import Literal
 
 from src.config import Settings, get_settings
@@ -104,6 +105,11 @@ def build_publishers_by_locale(
                     client_key=cfg.tiktok_client_key,
                     client_secret=cfg.tiktok_client_secret,
                     refresh_token=tt_refresh,
+                    token_cache_path=(
+                        Path("storage") / f"tiktok_oauth_{tag}.json"
+                        if has_tiktok_refresh
+                        else None
+                    ),
                 )
             )
         publishers_by_locale[locale] = active_publishers

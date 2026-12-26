@@ -607,3 +607,78 @@ def test_build_publishers_by_locale_enables_tiktok_via_refresh_token() -> None:
     publishers = build_publishers_by_locale(settings)
 
     assert [pub.platform for pub in publishers["pt-BR"]] == ["tiktok"]
+
+
+def test_tiktok_publisher_persists_rotated_refresh_token_and_caches_access_token(
+    tmp_path: Path,
+) -> None:
+    """Persiste `refresh_token` rotacionado, usa cache de `access_token` e respeita novo seed."""
+    cache_path = tmp_path / "tiktok_oauth_br.json"
+    refresh_tokens_sent: list[str] = []
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if request.method == "POST" and url == "https://open.tiktokapis.com/v2/oauth/token/":
+            body = request.content.decode("utf-8")
+            for pair in body.split("&"):
+                if pair.startswith("refresh_token="):
+                    refresh_tokens_sent.append(pair.split("=", 1)[1])
+            step = len(refresh_tokens_sent)
+            return httpx2.Response(
+                200,
+                json={
+                    "access_token": f"tt-access-{step}",
+                    "refresh_token": f"tt-rotated-{step}",
+                    "expires_in": 86400,
+                },
+            )
+        if request.method == "GET" and url.startswith("https://open.tiktokapis.com/v2/user/info/"):
+            return httpx2.Response(
+                200,
+                json={"data": {"user": {"open_id": "oid-1", "display_name": "Mesa do Caos"}}},
+            )
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        # 1ª instância: faz refresh com o seed do .env e salva em disco.
+        pub1 = TikTokPublisher(
+            locale_tag="br",
+            client_key="ck",
+            client_secret="cs",
+            refresh_token="rt-seed-1",
+            token_cache_path=cache_path,
+            http_client=mock_client,
+        )
+        pub1.verify_credentials()
+        assert refresh_tokens_sent == ["rt-seed-1"]
+
+        # 2ª instância com mesmo seed do .env: reaproveita access_token em cache (0 refresh).
+        pub2 = TikTokPublisher(
+            locale_tag="br",
+            client_key="ck",
+            client_secret="cs",
+            refresh_token="rt-seed-1",
+            token_cache_path=cache_path,
+            http_client=mock_client,
+        )
+        pub2.verify_credentials()
+        assert refresh_tokens_sent == ["rt-seed-1"]
+
+        # Simula expiração do access_token: deve usar `tt-rotated-1` salvo no arquivo.
+        saved = json.loads(cache_path.read_text(encoding="utf-8"))
+        saved["expires_at"] = 0
+        cache_path.write_text(json.dumps(saved), encoding="utf-8")
+        pub2.verify_credentials()
+        assert refresh_tokens_sent == ["rt-seed-1", "tt-rotated-1"]
+
+        # 3ª instância com novo seed no .env: ignora cache antigo e usa `rt-seed-2`.
+        pub3 = TikTokPublisher(
+            locale_tag="br",
+            client_key="ck",
+            client_secret="cs",
+            refresh_token="rt-seed-2",
+            token_cache_path=cache_path,
+            http_client=mock_client,
+        )
+        pub3.verify_credentials()
+        assert refresh_tokens_sent == ["rt-seed-1", "tt-rotated-1", "rt-seed-2"]
