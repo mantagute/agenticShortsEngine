@@ -11,14 +11,18 @@ import json
 import random
 import sys
 import time
+from datetime import date, datetime
 from typing import Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from src.config import get_settings
 from src.controllers.audio_factory import build_audio_providers
 from src.controllers.audio_pipeline_controller import AudioPipelineController
 from src.controllers.curator_controller import CuratorController
 from src.controllers.llm_factory import build_llm_provider_chain
+from src.controllers.metrics_controller import MetricsController
+from src.controllers.metrics_factory import build_metrics_readers_by_locale
 from src.controllers.pipeline_orchestrator import PipelineOrchestrator
 from src.controllers.publish_controller import PublishController
 from src.controllers.publish_factory import build_media_uploader, build_publishers_by_locale
@@ -110,9 +114,21 @@ def run_worker_forever(run_once: bool = False, skip_curation: bool = False) -> N
     logger = get_logger(__name__)
     logger.info("Pipeline Worker started (run_once=%s)", run_once)
 
+    metrics_tz = ZoneInfo("America/Sao_Paulo")
+    last_metrics_date: date | None = None
+
     while True:
         try:
             cycle_summary = run_single_cycle(enable_curation=not skip_curation)
+            now_brt = datetime.now(metrics_tz)
+            if not run_once and now_brt.hour >= 8 and last_metrics_date != now_brt.date():
+                metrics_summary = capture_metrics_now()
+                last_metrics_date = now_brt.date()
+                logger.info(
+                    "Daily metrics captured: videos=%s audience=%s",
+                    metrics_summary["video_snapshots_created"],
+                    metrics_summary["audience_snapshots_created"],
+                )
             if any(
                 [
                     cycle_summary["curated_topic"],
@@ -217,14 +233,31 @@ def publish_single_episode(episode_key: str) -> None:
     context = Context(request_id=f"publish-{uuid4().hex[:8]}", db_session=database_session)
     reset_token = request_context_var.set(context)
     try:
-        controller=PublishController(
-                        publishers_by_locale=build_publishers_by_locale(settings),
-                        public_media_base_url=settings.public_media_base_url,
-                        default_privacy=privacy,
-                        media_uploader=build_media_uploader(settings),
-                    ),
+        controller = PublishController(
+            publishers_by_locale=build_publishers_by_locale(settings),
+            public_media_base_url=settings.public_media_base_url,
+            default_privacy=privacy,
+            media_uploader=build_media_uploader(settings),
+        )
         result = controller.publish_episode(episode_key)
         print(json.dumps(result, indent=2, ensure_ascii=False))
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()
+
+
+def capture_metrics_now() -> dict[str, object]:
+    """Atalho manual e agendado para coletar métricas multi-plataforma (`--metrics`)."""
+    settings = get_settings()
+    database_session = SessionLocal()
+    context = Context(request_id=f"metrics-{uuid4().hex[:8]}", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        controller = MetricsController(
+            platform_readers_by_locale=build_metrics_readers_by_locale(settings),
+        )
+        result = controller.capture_multi_platform_metrics()
+        return result
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
@@ -243,6 +276,8 @@ if __name__ == "__main__":
     elif "--publish" in args:
         target_index = args.index("--publish") + 1
         publish_single_episode(args[target_index])
+    elif "--metrics" in args:
+        print(json.dumps(capture_metrics_now(), indent=2, ensure_ascii=False))
     else:
         once_flag = "--once" in args
         no_curate_flag = "--no-curate" in args

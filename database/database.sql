@@ -231,3 +231,49 @@ CREATE TABLE episode_publication (
 
 CREATE INDEX idx_episode_publication_episode
     ON episode_publication (episode_id);
+
+-- 9. Snapshots detalhados de metricas por episodio e plataforma (retencao, trafego, comentarios)
+CREATE TABLE platform_metrics_snapshot (
+    id                      BIGSERIAL PRIMARY KEY,
+    snapshot_key            CHAR(36)        NOT NULL UNIQUE,
+    episode_id              BIGINT          NOT NULL REFERENCES episode(id),
+    platform                VARCHAR(32)     NOT NULL,
+    external_video_id       VARCHAR(128)    NOT NULL,
+    captured_at             TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    views                   BIGINT          NOT NULL DEFAULT 0,
+    reach                   BIGINT          NOT NULL DEFAULT 0,
+    likes                   BIGINT          NOT NULL DEFAULT 0,
+    comments                BIGINT          NOT NULL DEFAULT 0,
+    shares                  BIGINT          NOT NULL DEFAULT 0,
+    saves                   BIGINT          NOT NULL DEFAULT 0,
+    avg_watch_ms            INTEGER         NOT NULL DEFAULT 0,
+    avg_view_pct            NUMERIC(6,2)    NOT NULL DEFAULT 0.00,
+    subs_gained             INTEGER         NOT NULL DEFAULT 0,
+    retention_curve_json    JSONB           NOT NULL DEFAULT '[]'::jsonb,
+    traffic_sources_json    JSONB           NOT NULL DEFAULT '{}'::jsonb,
+    top_comments_json       JSONB           NOT NULL DEFAULT '[]'::jsonb,
+    CONSTRAINT pms_platform_valida CHECK (platform IN ('youtube', 'instagram', 'tiktok', 'facebook')),
+    CONSTRAINT pms_views_nao_negativo CHECK (views >= 0),
+    CONSTRAINT pms_avg_watch_nao_negativo CHECK (avg_watch_ms >= 0)
+);
+
+CREATE INDEX idx_pms_episode_platform_captured
+    ON platform_metrics_snapshot (episode_id, platform, captured_at DESC);
+
+-- 10. Snapshots de demografia de publico por canal (pais, idade/genero, seguidores)
+CREATE TABLE channel_audience_snapshot (
+    id                  BIGSERIAL PRIMARY KEY,
+    snapshot_key        CHAR(36)        NOT NULL UNIQUE,
+    locale              VARCHAR(10)     NOT NULL,
+    platform            VARCHAR(32)     NOT NULL,
+    captured_at         TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    followers_count     BIGINT          NOT NULL DEFAULT 0,
+    country_json        JSONB           NOT NULL DEFAULT '{}'::jsonb,
+    age_gender_json     JSONB           NOT NULL DEFAULT '{}'::jsonb,
+    CONSTRAINT cas_locale_valido CHECK (locale IN ('pt-BR', 'en-US')),
+    CONSTRAINT cas_platform_valida CHECK (platform IN ('youtube', 'instagram', 'tiktok', 'facebook')),
+    CONSTRAINT cas_followers_nao_negativo CHECK (followers_count >= 0)
+);
+
+CREATE INDEX idx_cas_locale_platform_captured
+    ON channel_audience_snapshot (locale, platform, captured_at DESC);

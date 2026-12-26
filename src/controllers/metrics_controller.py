@@ -5,11 +5,14 @@ snapshots para auditoria de retenção e sintetiza comentários anônimos da aud
 para inspirar novas pautas na Curadoria.
 """
 
+from decimal import Decimal
 from typing import Any, Protocol
 
 from src.controllers.base_controller import BaseController
 from src.errors import ProviderCallError
 from src.models.episode_status import EpisodeStatus
+from src.models.publication import EpisodePublication
+from src.ports.metrics_port import PlatformMetricsReader
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.metrics_repository import MetricsRepository
 
@@ -28,10 +31,15 @@ class VideoMetricsReader(Protocol):
 class MetricsController(BaseController):
     """Orquestra captura de `metrics_snapshot` e extração de sinais da audiência."""
 
-    def __init__(self, readers_by_locale: dict[str, VideoMetricsReader]) -> None:
-        """Injeta leitores de métricas por idioma (`pt-BR` e `en-US`)."""
+    def __init__(
+        self,
+        readers_by_locale: dict[str, VideoMetricsReader] | None = None,
+        platform_readers_by_locale: dict[str, dict[str, PlatformMetricsReader]] | None = None,
+    ) -> None:
+        """Injeta leitores legados (YouTube) e leitores multi-plataforma por idioma."""
         super().__init__(__name__)
-        self.readers_by_locale = readers_by_locale
+        self.readers_by_locale = readers_by_locale or {}
+        self.platform_readers_by_locale = platform_readers_by_locale or {}
         self.episode_repository = EpisodeRepository(self.context)
         self.metrics_repository = MetricsRepository(self.context)
 
@@ -92,5 +100,115 @@ class MetricsController(BaseController):
         return {
             "snapshots_created": len(captured),
             "snapshots": captured,
+            "audience_comments": audience_comments,
+        }
+
+    def capture_multi_platform_metrics(
+        self,
+        limit: int = 15,
+        comments_per_video: int = 10,
+    ) -> dict[str, Any]:
+        """Coleta métricas, curva de retenção, comentários e demografia de todas as redes."""
+        published_episodes = self.episode_repository.list_paginated(
+            locale=None,
+            status_enumerator=EpisodeStatus.PUBLISHED,
+            limit=limit,
+            page=1,
+        )
+        video_snapshots: list[dict[str, Any]] = []
+        audience_snapshots: list[dict[str, Any]] = []
+        audience_comments: list[str] = []
+
+        for episode in published_episodes:
+            locale_readers = self.platform_readers_by_locale.get(episode.locale, {})
+            for pub in episode.publications:
+                if (
+                    pub.status != EpisodePublication.STATUS_PUBLISHED
+                    or not pub.external_video_id
+                ):
+                    continue
+                reader = locale_readers.get(pub.platform)
+                if reader is None:
+                    continue
+                try:
+                    snap = reader.fetch_video_analytics(
+                        pub.external_video_id,
+                        max_comments=comments_per_video,
+                    )
+                except ProviderCallError as fetch_error:
+                    self.logger.warning(
+                        "Platform metrics failed (%s/%s): %s",
+                        pub.platform,
+                        episode.episode_key,
+                        fetch_error,
+                    )
+                    continue
+
+                saved = self.metrics_repository.create_platform_snapshot(
+                    episode_id=episode.id,
+                    platform=pub.platform,
+                    external_video_id=pub.external_video_id,
+                    views=snap.views,
+                    reach=snap.reach,
+                    likes=snap.likes,
+                    comments=snap.comments,
+                    shares=snap.shares,
+                    saves=snap.saves,
+                    avg_watch_ms=snap.avg_watch_ms,
+                    avg_view_pct=Decimal(str(round(snap.avg_view_pct, 2))),
+                    subs_gained=snap.subs_gained,
+                    retention_curve=snap.retention_curve,
+                    traffic_sources=snap.traffic_sources,
+                    top_comments=snap.top_comments,
+                )
+                video_snapshots.append(
+                    {
+                        "snapshot_key": saved.snapshot_key,
+                        "episode_key": episode.episode_key,
+                        "locale": episode.locale,
+                        "platform": pub.platform,
+                        "views": saved.views,
+                        "avg_view_pct": float(saved.avg_view_pct),
+                        "curve_points": len(snap.retention_curve),
+                    }
+                )
+                audience_comments.extend(snap.top_comments)
+
+        for locale, locale_readers in self.platform_readers_by_locale.items():
+            for platform, reader in locale_readers.items():
+                try:
+                    audience = reader.fetch_channel_audience()
+                except ProviderCallError as aud_error:
+                    self.logger.warning(
+                        "Audience fetch failed (%s/%s): %s",
+                        locale,
+                        platform,
+                        aud_error,
+                    )
+                    continue
+                if audience is None:
+                    continue
+                saved_aud = self.metrics_repository.create_audience_snapshot(
+                    locale=locale,
+                    platform=platform,
+                    followers_count=audience.followers_count,
+                    country_breakdown=audience.country_breakdown,
+                    age_gender_breakdown=audience.age_gender_breakdown,
+                )
+                audience_snapshots.append(
+                    {
+                        "snapshot_key": saved_aud.snapshot_key,
+                        "locale": locale,
+                        "platform": platform,
+                        "followers_count": saved_aud.followers_count,
+                    }
+                )
+
+        self.session.commit()
+        return {
+            "video_snapshots_created": len(video_snapshots),
+            "audience_snapshots_created": len(audience_snapshots),
+            "video_snapshots": video_snapshots,
+            "audience_snapshots": audience_snapshots,
             "audience_comments": audience_comments,
         }

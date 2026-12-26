@@ -8,6 +8,7 @@ avanço de estágios (`IDEA_FETCHED -> SCRIPTED`, `SCRIPT_APPROVED -> AUDIO_READ
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from src.controllers.audio_pipeline_controller import AudioPipelineController
 from src.controllers.base_controller import BaseController
@@ -27,6 +28,7 @@ WORKER_ELIGIBLE_STATUSES: tuple[str, ...] = (
     EpisodeStatus.AUDIO_READY,
     EpisodeStatus.VISUALS_READY,
 )
+CURATION_TIMEZONE = ZoneInfo("America/Sao_Paulo")
 
 class PipelineOrchestrator(BaseController):
     """Executa ticks idempotentes do pipeline completo sem duplicar trabalho."""
@@ -61,7 +63,13 @@ class PipelineOrchestrator(BaseController):
         episodes_per_locale_day: int,
     ) -> dict[str, Any] | None:
         """Dispara curadoria RSS caso a cota diária (`pt-BR`) ainda não tenha sido batida."""
-        start_of_day_utc = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        start_of_day_brt = datetime.now(CURATION_TIMEZONE).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+        start_of_day_utc = start_of_day_brt.astimezone(UTC)
         created_today = self.episode_repository.count_created_since("pt-BR", start_of_day_utc)
         if created_today >= episodes_per_locale_day:
             return None

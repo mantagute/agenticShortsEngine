@@ -3,7 +3,11 @@
 from src.models.episode import Episode, EpisodeReview, EpisodeStatusEvent
 from src.models.episode_status import EpisodeStatus, ReviewStage
 from src.models.memory import EpisodeMemory
-from src.models.metrics import MetricsSnapshot
+from src.models.metrics import (
+    ChannelAudienceSnapshot,
+    MetricsSnapshot,
+    PlatformMetricsSnapshot,
+)
 from src.models.provider import BudgetLedger, ProviderCapability, ProviderHealth
 from src.models.publication import EpisodePublication
 from src.models.topic import Topic
@@ -25,4 +29,6 @@ __all__ = [
     "EpisodeTurnAsset",
     "EpisodePublication",
     "MetricsSnapshot",
+    "ChannelAudienceSnapshot",
+    "PlatformMetricsSnapshot"
 ]
