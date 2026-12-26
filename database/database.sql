@@ -225,7 +225,7 @@ CREATE TABLE episode_publication (
     created_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
     CONSTRAINT episode_platform_unico UNIQUE (episode_id, platform),
-    CONSTRAINT publication_platform_valida CHECK (platform IN ('youtube', 'instagram', 'tiktok')),
+    CONSTRAINT publication_platform_valida CHECK (platform IN ('youtube', 'instagram', 'tiktok', 'facebook')),
     CONSTRAINT publication_status_valido CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
 );
 
