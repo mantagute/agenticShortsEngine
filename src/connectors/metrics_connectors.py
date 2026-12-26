@@ -492,25 +492,19 @@ class FacebookMetricsReader:
         try:
             page_token, _ = self._resolve_page_info(client)
             metrics_list = (
-                "total_video_views,total_video_impressions,"
-                "total_video_avg_time_watched,total_video_complete_views_30s"
+                "blue_reels_play_count,post_impressions_unique,post_video_avg_time_watched"
             )
+            insights: dict[str, int] = {}
             ins_resp = client.get(
                 f"{META_GRAPH_BASE_URL}/{external_video_id}/video_insights",
                 params={"metric": metrics_list, "access_token": page_token},
             )
-            if ins_resp.status_code >= 400:
-                raise ProviderCallError(
-                    provider_name=self.provider_name,
-                    message=f"HTTP {ins_resp.status_code}: {ins_resp.text[:300]}",
-                    status_code=ins_resp.status_code,
-                )
-            insights: dict[str, int] = {}
-            for entry in ins_resp.json().get("data", []):
-                name = str(entry.get("name", ""))
-                values = entry.get("values") or []
-                if name and values:
-                    insights[name] = int(values[0].get("value", 0) or 0)
+            if ins_resp.status_code < 400:
+                for entry in ins_resp.json().get("data", []):
+                    name = str(entry.get("name", ""))
+                    values = entry.get("values") or []
+                    if name and values:
+                        insights[name] = int(values[0].get("value", 0) or 0)
 
             top_comments: list[str] = []
             comm_resp = client.get(
@@ -530,10 +524,10 @@ class FacebookMetricsReader:
             return VideoAnalyticsSnapshot(
                 platform="facebook",
                 external_video_id=external_video_id,
-                views=insights.get("total_video_views", 0),
-                reach=insights.get("total_video_impressions", 0),
+                views=insights.get("blue_reels_play_count", 0),
+                reach=insights.get("post_impressions_unique", 0),
                 comments=len(top_comments),
-                avg_watch_ms=insights.get("total_video_avg_time_watched", 0),
+                avg_watch_ms=insights.get("post_video_avg_time_watched", 0),
                 top_comments=top_comments,
             )
         except ProviderCallError:

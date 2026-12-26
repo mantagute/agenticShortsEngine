@@ -231,10 +231,9 @@ def test_facebook_metrics_reader_fetches_video_insights_and_audience() -> None:
                 200,
                 json={
                     "data": [
-                        {"name": "total_video_views", "values": [{"value": 890}]},
-                        {"name": "total_video_impressions", "values": [{"value": 1020}]},
-                        {"name": "total_video_avg_time_watched", "values": [{"value": 14200}]},
-                        {"name": "total_video_complete_views_30s", "values": [{"value": 240}]},
+                        {"name": "blue_reels_play_count", "values": [{"value": 890}]},
+                        {"name": "post_impressions_unique", "values": [{"value": 1020}]},
+                        {"name": "post_video_avg_time_watched", "values": [{"value": 14200}]},
                     ]
                 },
             )
