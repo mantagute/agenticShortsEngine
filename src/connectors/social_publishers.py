@@ -261,3 +261,145 @@ class TikTokPublisher:
             status_code=response.status_code,
             is_rate_limit=(response.status_code == 429),
         )
+
+
+class FacebookReelsPublisher:
+    """Publica Reels em Páginas do Facebook via Meta Graph API (upload direto de bytes)."""
+
+    platform: PlatformId = "facebook"
+
+    def __init__(
+        self,
+        locale_tag: str,
+        page_id: str,
+        access_token: str,
+        http_client: httpx2.Client | None = None,
+    ) -> None:
+        """Configura o `page_id` e o System User Token (`pages_manage_posts`)."""
+        self.provider_name = f"facebook_reels:{locale_tag.lower()}"
+        self.page_id = page_id
+        self.access_token = access_token
+        self._client = http_client
+
+    def _resolve_page_access_token(self, client: httpx2.Client) -> tuple[str, str]:
+        """Troca o token do System User pelo Page Access Token específico da Página."""
+        response = client.get(
+            f"{META_GRAPH_BASE_URL}/{self.page_id}",
+            params={
+                "fields": "id,name,access_token",
+                "access_token": self.access_token,
+            },
+        )
+        self._check_response(response)
+        payload = response.json()
+        page_token = str(payload.get("access_token", "")).strip()
+        if not page_token:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=(
+                    f"Meta Graph API did not return a page access_token for page '{self.page_id}'."
+                ),
+            )
+        return (page_token, str(payload.get("name", "")))
+
+    def verify_credentials(self) -> dict[str, str]:
+        """Valida o acesso à Página e confirma o recebimento do Page Access Token."""
+        client = self._client or httpx2.Client(timeout=SOCIAL_HTTP_TIMEOUT)
+        should_close = self._client is None
+        try:
+            _, page_name = self._resolve_page_access_token(client)
+            return {
+                "provider": self.provider_name,
+                "page_id": self.page_id,
+                "page_name": page_name,
+            }
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, ValueError) as verify_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"Facebook credential check failed: {verify_error}",
+            ) from verify_error
+        finally:
+            if should_close:
+                client.close()
+
+    def publish_video(self, request: PublishVideoRequest) -> PublishedVideoResult:
+        """Executa o fluxo oficial 3-passos de Facebook Reels (`start` -> upload -> `finish`)."""
+        if not request.video_path.exists():
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"Video file not found: '{request.video_path}'.",
+            )
+
+        video_bytes = request.video_path.read_bytes()
+        client = self._client or httpx2.Client(timeout=SOCIAL_HTTP_TIMEOUT)
+        should_close = self._client is None
+        try:
+            page_token, _ = self._resolve_page_access_token(client)
+
+            start_resp = client.post(
+                f"{META_GRAPH_BASE_URL}/{self.page_id}/video_reels",
+                data={
+                    "upload_phase": "start",
+                    "access_token": page_token,
+                },
+            )
+            self._check_response(start_resp)
+            start_data = start_resp.json()
+            video_id = str(start_data["video_id"])
+            upload_url = str(start_data["upload_url"])
+
+            upload_resp = client.post(
+                upload_url,
+                headers={
+                    "Authorization": f"OAuth {page_token}",
+                    "offset": "0",
+                    "file_size": str(len(video_bytes)),
+                    "Content-Type": "application/octet-stream",
+                },
+                content=video_bytes,
+            )
+            self._check_response(upload_resp)
+
+            finish_resp = client.post(
+                f"{META_GRAPH_BASE_URL}/{self.page_id}/video_reels",
+                data={
+                    "upload_phase": "finish",
+                    "video_id": video_id,
+                    "video_state": "PUBLISHED",
+                    "description": f"{request.title}\n\n{request.description}"[:2200],
+                    "access_token": page_token,
+                },
+            )
+            self._check_response(finish_resp)
+        except ProviderCallError:
+            raise
+        except (httpx2.HTTPError, KeyError, ValueError) as fb_error:
+            raise ProviderCallError(
+                provider_name=self.provider_name,
+                message=f"Facebook Reels publish failed: {fb_error}",
+            ) from fb_error
+        finally:
+            if should_close:
+                client.close()
+
+        return PublishedVideoResult(
+            platform="facebook",
+            provider_name=self.provider_name,
+            external_video_id=video_id,
+            external_url=f"https://www.facebook.com/reel/{video_id}/",
+            quota_units=1,
+            cost_micros=0,
+        )
+
+    def _check_response(self, response: httpx2.Response) -> None:
+        """Converte erros HTTP da Meta Graph API em `ProviderCallError`."""
+        if response.status_code < 400:
+            return
+        raise ProviderCallError(
+            provider_name=self.provider_name,
+            message=f"HTTP {response.status_code}: {response.text[:500]}",
+            status_code=response.status_code,
+            is_rate_limit=(response.status_code == 429),
+        )

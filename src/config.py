@@ -67,6 +67,12 @@ class Settings(BaseSettings):
         alias="SUPABASE_STORAGE_BUCKET",
     )
 
+    # Facebook Reels (Meta Graph API — usa o mesmo System User Token com pages_manage_posts)
+    facebook_br_page_id: str | None = Field(default=None, alias="FACEBOOK_BR_PAGE_ID")
+    facebook_br_access_token: str | None = Field(default=None, alias="FACEBOOK_BR_ACCESS_TOKEN")
+    facebook_us_page_id: str | None = Field(default=None, alias="FACEBOOK_US_PAGE_ID")
+    facebook_us_access_token: str | None = Field(default=None, alias="FACEBOOK_US_ACCESS_TOKEN")
+
     # TikTok Content Posting API (Inbox/Draft ou Direct Post após aprovação do app)
     tiktok_br_access_token: str | None = Field(default=None, alias="TIKTOK_BR_ACCESS_TOKEN")
     tiktok_us_access_token: str | None = Field(default=None, alias="TIKTOK_US_ACCESS_TOKEN")

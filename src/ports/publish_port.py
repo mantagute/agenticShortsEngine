@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
-PlatformId = Literal["youtube", "instagram", "tiktok"]
+PlatformId = Literal["youtube", "instagram", "tiktok", "facebook"]
 
 @dataclass(frozen=True)
 class PublishVideoRequest:

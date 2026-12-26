@@ -4,7 +4,11 @@ from typing import Literal
 
 from src.config import Settings, get_settings
 from src.connectors.r2_uploader import R2MediaUploader
-from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
+from src.connectors.social_publishers import (
+    FacebookReelsPublisher,
+    InstagramReelsPublisher,
+    TikTokPublisher,
+)
 from src.connectors.supabase_uploader import SupabaseMediaUploader
 from src.connectors.youtube_publisher import YouTubePublisher
 from src.ports.publish_port import VideoPublisher
@@ -28,6 +32,8 @@ def build_publishers_by_locale(
             cfg.youtube_br_refresh_token,
             cfg.instagram_br_account_id,
             cfg.instagram_br_access_token,
+            cfg.facebook_br_page_id,
+            cfg.facebook_br_access_token,
             cfg.tiktok_br_access_token,
         ),
         (
@@ -38,12 +44,25 @@ def build_publishers_by_locale(
             cfg.youtube_us_refresh_token,
             cfg.instagram_us_account_id,
             cfg.instagram_us_access_token,
+            cfg.facebook_us_page_id,
+            cfg.facebook_us_access_token,
             cfg.tiktok_us_access_token,
         ),
     ]
 
     publishers_by_locale: dict[str, list[VideoPublisher]] = {}
-    for locale, tag, yt_id, yt_secret, yt_refresh, ig_id, ig_token, tt_token in locale_specs:
+    for (
+        locale,
+        tag,
+        yt_id,
+        yt_secret,
+        yt_refresh,
+        ig_id,
+        ig_token,
+        fb_id,
+        fb_token,
+        tt_token,
+    ) in locale_specs:
         active_publishers: list[VideoPublisher] = []
         if yt_id and yt_secret and yt_refresh:
             active_publishers.append(
@@ -60,6 +79,14 @@ def build_publishers_by_locale(
                     locale_tag=tag,
                     ig_account_id=ig_id,
                     access_token=ig_token,
+                )
+            )
+        if fb_id and fb_token:
+            active_publishers.append(
+                FacebookReelsPublisher(
+                    locale_tag=tag,
+                    page_id=fb_id,
+                    access_token=fb_token,
                 )
             )
         if tt_token:

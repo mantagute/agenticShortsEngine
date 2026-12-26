@@ -8,7 +8,11 @@ import pytest
 
 from src.config import Settings
 from src.connectors.r2_uploader import R2MediaUploader
-from src.connectors.social_publishers import InstagramReelsPublisher, TikTokPublisher
+from src.connectors.social_publishers import (
+    FacebookReelsPublisher,
+    InstagramReelsPublisher,
+    TikTokPublisher,
+)
 from src.connectors.supabase_uploader import SupabaseMediaUploader
 from src.connectors.youtube_publisher import YouTubePublisher
 from src.controllers.publish_factory import build_media_uploader, build_publishers_by_locale
@@ -294,11 +298,13 @@ def test_build_publishers_by_locale_enables_only_configured_platforms() -> None:
         YOUTUBE_BR_CLIENT_ID="id",
         YOUTUBE_BR_CLIENT_SECRET="sec",
         YOUTUBE_BR_REFRESH_TOKEN="ref",
+        FACEBOOK_BR_PAGE_ID="1455150277688741",
+        FACEBOOK_BR_ACCESS_TOKEN="fb-br",
         TIKTOK_US_ACCESS_TOKEN="tt-us",
     )
     publishers = build_publishers_by_locale(settings)
 
-    assert [pub.platform for pub in publishers["pt-BR"]] == ["youtube"]
+    assert [pub.platform for pub in publishers["pt-BR"]] == ["youtube", "facebook"]
     assert [pub.platform for pub in publishers["en-US"]] == ["tiktok"]
 
 
@@ -431,3 +437,76 @@ def test_supabase_media_uploader_uploads_with_upsert_and_returns_public_url(
         public_url
         == "https://proj.supabase.co/storage/v1/object/public/ase-media/episodes/ep-sb/final.mp4"
     )
+
+
+def test_facebook_reels_publisher_starts_uploads_and_publishes(tmp_path: Path) -> None:
+    """Executa troca por Page Access Token e fluxo `start -> rupload -> finish`."""
+    calls: list[tuple[str, str]] = []
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        calls.append((request.method, url))
+        if request.method == "GET" and "/page-1" in url:
+            return httpx2.Response(
+                200,
+                json={"id": "page-1", "name": "Mesa do Caos", "access_token": "page-tok-1"},
+            )
+        if request.method == "POST" and url.endswith("/page-1/video_reels"):
+            body = request.content.decode("utf-8")
+            if "upload_phase=start" in body:
+                return httpx2.Response(
+                    200,
+                    json={
+                        "video_id": "fb-reel-42",
+                        "upload_url": "https://rupload.facebook.com/video-upload/fb-reel-42",
+                    },
+                )
+            if "upload_phase=finish" in body:
+                assert "video_state=PUBLISHED" in body
+                assert "video_id=fb-reel-42" in body
+                return httpx2.Response(200, json={"success": True})
+        if request.method == "POST" and url == "https://rupload.facebook.com/video-upload/fb-reel-42":
+            assert request.headers.get("authorization") == "OAuth page-tok-1"
+            assert request.headers.get("offset") == "0"
+            return httpx2.Response(200, json={"success": True})
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        result = FacebookReelsPublisher(
+            locale_tag="br",
+            page_id="page-1",
+            access_token="sys-tok",
+            http_client=mock_client,
+        ).publish_video(_sample_request(tmp_path))
+
+    assert len(calls) == 4
+    assert result.platform == "facebook"
+    assert result.provider_name == "facebook_reels:br"
+    assert result.external_video_id == "fb-reel-42"
+    assert result.external_url == "https://www.facebook.com/reel/fb-reel-42/"
+
+
+def test_facebook_reels_publisher_verify_credentials_returns_page_name() -> None:
+    """Valida acesso à Página do Facebook e retorno do Page Access Token."""
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        if "/page-1" in str(request.url):
+            return httpx2.Response(
+                200,
+                json={"id": "page-1", "name": "Mesa do Caos", "access_token": "page-tok-1"},
+            )
+        return httpx2.Response(404)
+
+    with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
+        info = FacebookReelsPublisher(
+            locale_tag="br",
+            page_id="page-1",
+            access_token="sys-tok",
+            http_client=mock_client,
+        ).verify_credentials()
+
+    assert info == {
+        "provider": "facebook_reels:br",
+        "page_id": "page-1",
+        "page_name": "Mesa do Caos",
+    }
