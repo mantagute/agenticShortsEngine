@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from src.controllers.base_controller import BaseController
 from src.controllers.provider_chain import LLMProviderChain
+from src.controllers.retention_analyzer import AnalyticsController
 from src.dtos.episode_dto import EpisodeDTO
 from src.errors import EpisodeNotFound, InvalidEpisodeTransition, ScriptBudgetViolated
 from src.models.episode import Episode
@@ -199,6 +200,12 @@ class WritersRoomController(BaseController):
             "addressing_and_teasing_guide": addressing_guide,
             "episodic_memory_do_not_repeat": do_not_repeat,
         }
+        feedback = AnalyticsController().build_llm_feedback_context(
+            locale=episode.locale,
+            limit=10,
+        )
+        if any(feedback.values()):
+            payload["audience_and_retention_feedback"] = feedback
         return json.dumps(payload, ensure_ascii=False)
 
     def _run_beat_sheet_step(self, episode: Episode, context_block: str) -> LLMResponse:

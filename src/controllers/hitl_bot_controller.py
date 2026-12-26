@@ -18,6 +18,8 @@ from src.dtos.hitl_presenter import (
     build_video_review_keyboard,
     format_decided_script_card,
     format_decided_video_caption,
+    format_episode_analysis_card,
+    format_metrics_overview_card,
     format_publications_card,
     format_script_review_card,
     format_video_review_caption,
@@ -212,6 +214,10 @@ class HITLBotController:
             self._handle_videos_command(chat_id)
         elif text.startswith("/publications"):
             self._handle_publications_command(chat_id)
+        elif text.startswith("/metrics"):
+            self._handle_metrics_command(chat_id, text)
+        elif text.startswith("/analyze"):
+            self._handle_analyze_command(chat_id, text)
         elif text.startswith("/edit"):
             self._handle_edit_command(chat_id, text)
         elif text.startswith("/start") or text.startswith("/help"):
@@ -222,6 +228,8 @@ class HITLBotController:
                     "/pending — listar roteiros SCRIPTED para revisão\n"
                     "/videos — enviar vídeos AWAITING_APPROVAL (.mp4)\n"
                     "/publications — consultar links e erros de publicação\n"
+                    "/metrics [pt-BR|en-US] — resumo geral de métricas e audiência\n"
+                    "/analyze <episode_key> — retenção por turno e maior queda\n"
                     "/edit <episode_key> <turn_index> <novo texto> — atalho direto\n"
                     "/cancel — cancelar edição guiada em andamento"
                 ),
@@ -365,6 +373,59 @@ class HITLBotController:
                 chat_id=chat_id,
                 text=format_publications_card(full_episode),
             )
+
+    def _handle_metrics_command(self, chat_id: str, text: str) -> None:
+        """Exibe overview consolidado de métricas e audiência por idioma/rede."""
+        parts = text.split(maxsplit=1)
+        locale: str | None = None
+        if len(parts) == 2:
+            candidate = parts[1].strip()
+            if candidate not in {"pt-BR", "en-US"}:
+                self.messenger.send_message(
+                    chat_id,
+                    "Uso: /metrics ou /metrics pt-BR ou /metrics en-US",
+                )
+                return
+            locale = candidate
+
+        try:
+            overview = self.api_client.get_analytics_overview(locale=locale, limit=20)
+        except ControlPlaneAPIError as api_error:
+            self.messenger.send_message(
+                chat_id,
+                f"Erro [{api_error.code}]: {api_error.translation}",
+            )
+            return
+
+        self.messenger.send_message(
+            chat_id,
+            format_metrics_overview_card(overview),
+        )
+
+    def _handle_analyze_command(self, chat_id: str, text: str) -> None:
+        """Exibe análise de retenção por turno e comentários de um episódio."""
+        parts = text.split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            self.messenger.send_message(
+                chat_id,
+                "Uso: /analyze <episode_key>",
+            )
+            return
+
+        episode_key = parts[1].strip()
+        try:
+            analysis = self.api_client.get_episode_analytics(episode_key)
+        except ControlPlaneAPIError as api_error:
+            self.messenger.send_message(
+                chat_id,
+                f"Erro [{api_error.code}]: {api_error.translation}",
+            )
+            return
+
+        self.messenger.send_message(
+            chat_id,
+            format_episode_analysis_card(analysis),
+        )
 
     def _send_video_review_card(
         self,

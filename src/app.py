@@ -13,6 +13,7 @@ from src.middlewares import (
     register_request_logger_middleware,
     register_session_manager_middleware,
 )
+from src.resources.analytics import AnalyticsResource
 from src.resources.episode import EpisodeResource
 from src.resources.health import HealthResource
 from src.resources.topic import TopicResource
@@ -90,6 +91,17 @@ def create_app() -> FastAPI:
         "/episode/{episode_key}/turn/{turn_index}",
         episode_resource.on_patch_turn,
         methods=["PATCH"],
+    )
+    analytics_resource = AnalyticsResource()
+    application.add_api_route(
+        "/analytics/overview",
+        analytics_resource.on_get_overview,
+        methods=["GET"],
+    )
+    application.add_api_route(
+        "/analytics/episode/{episode_key}",
+        analytics_resource.on_get_episode,
+        methods=["GET"],
     )
 
     return application

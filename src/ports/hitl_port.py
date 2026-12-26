@@ -90,3 +90,15 @@ class EpisodeControlPlane(Protocol):
     ) -> dict[str, Any]:
         """Atualiza a fala de um turno específico invalidando o cache de áudio."""
         ...
+
+    def get_analytics_overview(
+        self,
+        locale: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Consulta `GET /analytics/overview` com métricas consolidadas."""
+        ...
+
+    def get_episode_analytics(self, episode_key: str) -> dict[str, Any]:
+        """Consulta `GET /analytics/episode/{episode_key}` com curva por turno."""
+        ...

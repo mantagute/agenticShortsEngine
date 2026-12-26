@@ -128,3 +128,22 @@ class ControlPlaneClient:
                 json_body={"text": new_text},
             )
         )
+
+    def get_analytics_overview(
+        self,
+        locale: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Consulta `GET /analytics/overview` com filtro opcional de idioma."""
+        query_params: dict[str, Any] = {"limit": limit}
+        if locale is not None:
+            query_params["locale"] = locale
+        return dict(
+            self._request_json("GET", "/analytics/overview", params=query_params)
+        )
+
+    def get_episode_analytics(self, episode_key: str) -> dict[str, Any]:
+        """Consulta `GET /analytics/episode/{episode_key}` com análise de retenção."""
+        return dict(
+            self._request_json("GET", f"/analytics/episode/{episode_key}")
+        )

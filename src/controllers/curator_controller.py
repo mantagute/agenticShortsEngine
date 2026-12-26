@@ -9,6 +9,7 @@ from typing import Any
 from src.connectors.rss_connector import RawFeedItem, RSSFeedConnector
 from src.controllers.base_controller import BaseController
 from src.controllers.provider_chain import LLMProviderChain
+from src.controllers.retention_analyzer import AnalyticsController
 from src.dtos.episode_dto import EpisodeDTO
 from src.dtos.topic_dto import TopicDTO
 from src.engines.semantic_dedup import (
@@ -76,7 +77,16 @@ class CuratorController(BaseController):
                 page=1,
             )
         ]
-        selected_schema = self._select_best_topic_via_llm(shortlist, recent_topic_titles)
+        feedback = AnalyticsController().build_llm_feedback_context(limit=10)
+        audience_signals = {
+            "top_performing_topics": feedback["top_performing_topics"],
+            "audience_comments": feedback["audience_comments"],
+        }
+        selected_schema = self._select_best_topic_via_llm(
+            shortlist,
+            recent_topic_titles,
+            audience_signals=audience_signals,
+        )
 
         if selected_schema.brand_safety_score < MINIMUM_BRAND_SAFETY:
             raise TopicExpiredOrUnsafe(
@@ -154,6 +164,7 @@ class CuratorController(BaseController):
         self,
         shortlist: list[RawFeedItem],
         recent_topic_titles: list[str] | None = None,
+        audience_signals: dict[str, Any] | None = None,
     ) -> PostTopicSchema:
         """Pede ao LLM para ranquear o melhor conflito satírico e valida o contrato."""
         numbered = [
@@ -174,7 +185,11 @@ class CuratorController(BaseController):
             "friction and strong brand safety (avoid tragedies/violence/hate). DIVERSITY RULE: "
             "check `recent_topics_avoid_repeating_theme`; if recent topics already covered AI, "
             "strongly prefer a compelling non-AI Business, Finance, Economy, Consumer, or "
-            "Workplace story instead. Return JSON with keys: candidate_index, title, summary "
+            "Workplace story instead. "
+            "AUDIENCE GROUNDING: if `audience_grounding_signals` is provided, use real "
+            "audience comments and top performing topics as inspiration for angles that spark "
+            "stronger debate without repeating the exact same story. "
+            "Return JSON with keys: candidate_index, title, summary "
             "(min 25 chars), verified_facts (list of 1-4 factual strings from the item), "
             "brand_safety_score (0.75-1.0), friction_score (0.0-1.0), global_appeal (bool)."
         )
@@ -182,6 +197,11 @@ class CuratorController(BaseController):
             "recent_topics_avoid_repeating_theme": recent_topic_titles or [],
             "candidates": numbered,
         }
+        if audience_signals and (
+            audience_signals.get("audience_comments")
+            or audience_signals.get("top_performing_topics")
+        ):
+            user_payload["audience_grounding_signals"] = audience_signals
         llm_response = self.llm_chain.generate_json(
             system_prompt=system_prompt,
             user_prompt=json.dumps(user_payload, ensure_ascii=False),

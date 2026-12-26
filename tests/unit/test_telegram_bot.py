@@ -19,6 +19,8 @@ class _FakeControlPlaneClient:
         self.video_render_path: str | None = None
         self.published_episode_keys: list[str] = []
         self.publications_by_key: dict[str, list[dict[str, Any]]] = {}
+        self.analytics_overview_calls: list[tuple[str | None, int]] = []
+        self.episode_analytics_calls: list[str] = []
         self.turn_texts: dict[int, str] = {
             0: "Falta mindset para extrair valuation.",
             1: "Valuation o caralho, paga meu boleto!",
@@ -101,6 +103,79 @@ class _FakeControlPlaneClient:
         self.turns_patched.append((episode_key, turn_index, new_text))
         self.turn_texts[turn_index] = new_text
         return {"episode_key": episode_key, "turn_index": turn_index, "text": new_text}
+
+    def get_analytics_overview(
+        self,
+        locale: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Simula `GET /analytics/overview` registrando o filtro solicitado."""
+        self.analytics_overview_calls.append((locale, limit))
+        return {
+            "locale_filter": locale,
+            "published_episodes_analyzed": 2,
+            "by_locale_platform": {
+                "pt-BR": {
+                    "youtube": {
+                        "views": 1200,
+                        "likes": 85,
+                        "comments": 14,
+                        "shares": 7,
+                        "saves": 0,
+                        "avg_view_pct": 62.5,
+                    }
+                }
+            },
+            "audience": [
+                {"locale": "pt-BR", "platform": "youtube", "followers_count": 42}
+            ],
+            "top_episodes": [
+                {
+                    "episode_key": "ep-top-1",
+                    "locale": "pt-BR",
+                    "headline_card": "Taxa do Cafe",
+                    "total_views": 1200,
+                }
+            ],
+        }
+
+    def get_episode_analytics(self, episode_key: str) -> dict[str, Any]:
+        """Simula `GET /analytics/episode/{episode_key}` com retenção e comentários."""
+        self.episode_analytics_calls.append(episode_key)
+        return {
+            "episode_key": episode_key,
+            "locale": "pt-BR",
+            "headline_card": "Taxa do Cafe",
+            "platforms": {
+                "youtube": {
+                    "views": 1200,
+                    "likes": 85,
+                    "comments": 14,
+                    "shares": 7,
+                    "saves": 0,
+                    "avg_view_pct": 62.5,
+                    "top_comments": ["Quero parte 2!"],
+                }
+            },
+            "retention_analysis": {
+                "has_curve": True,
+                "source_platform": "youtube",
+                "diagnosis": "sharp_turn_dropoff",
+                "hook_hold_3s_pct": 82.0,
+                "retention_25_pct": 78.0,
+                "retention_50_pct": 66.0,
+                "retention_75_pct": 45.0,
+                "retention_end_pct": 40.0,
+                "biggest_dropoff_turn": {
+                    "turn_index": 2,
+                    "speaker": "intelectual",
+                    "start_s": 8.0,
+                    "end_s": 13.0,
+                    "drop_pct": 21.0,
+                    "text": "Explicacao longa sobre margem operacional.",
+                },
+            },
+        }
 
 
 class _FakeHITLMessenger:
@@ -626,3 +701,54 @@ def test_format_script_review_card_shows_youtube_title_when_present() -> None:
     )
     assert "Manchete: Manchete editorial" in card
     assert "Título YT: Salário derretendo e o Enzo achando lindo" in card
+
+
+def test_metrics_command_formats_overview_and_validates_locale() -> None:
+    """`/metrics` exibe resumo geral, aceita filtro de locale e valida argumento."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/metrics"}})
+    overview_card = messenger.messages[-1]["text"]
+    assert "📊 Métricas Gerais (TODOS)" in overview_card
+    assert "YOUTUBE: 1200 views" in overview_card
+    assert "pt-BR YOUTUBE: 42" in overview_card
+    assert "/analyze ep-top-1" in overview_card
+    assert api_client.analytics_overview_calls[-1] == (None, 20)
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/metrics pt-BR"}})
+    assert api_client.analytics_overview_calls[-1] == ("pt-BR", 20)
+
+    calls_before_invalid = len(api_client.analytics_overview_calls)
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/metrics es-ES"}})
+    assert len(api_client.analytics_overview_calls) == calls_before_invalid
+    assert "Uso: /metrics" in messenger.messages[-1]["text"]
+
+
+def test_analyze_command_formats_retention_and_dropoff() -> None:
+    """`/analyze` valida uso sem chave e formata curva, queda e comentários."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/analyze"}})
+    assert messenger.messages[-1]["text"] == "Uso: /analyze <episode_key>"
+    assert api_client.episode_analytics_calls == []
+
+    controller.handle_update({"message": {"chat": {"id": "999"}, "text": "/analyze ep-top-1"}})
+    card = messenger.messages[-1]["text"]
+    assert "🔎 Análise [pt-BR] — ep-top-1" in card
+    assert "Hook 3s: 82.0%" in card
+    assert "⚠️ Maior queda: T2 INTELECTUAL" in card
+    assert "💬 Top comentários:" in card
+    assert "Quero parte 2!" in card
+    assert api_client.episode_analytics_calls == ["ep-top-1"]

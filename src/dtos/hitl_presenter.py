@@ -175,3 +175,111 @@ def format_publications_card(episode: dict[str, Any]) -> str:
         else:
             lines.append(f"⏳ {platform}: {status}")
     return "\n".join(lines)
+
+def format_metrics_overview_card(overview: dict[str, Any]) -> str:
+    """Formata o resumo geral de métricas multi-plataforma e audiência."""
+    locale_filter = overview.get("locale_filter") or "TODOS"
+    tracked = overview.get("published_episodes_analyzed", 0)
+    lines = [
+        f"📊 Métricas Gerais ({locale_filter})",
+        f"Episódios analisados: {tracked}",
+        "---",
+    ]
+
+    by_locale = overview.get("by_locale_platform") or {}
+    if not by_locale:
+        lines.append("⏳ Nenhum snapshot multi-plataforma encontrado ainda.")
+    else:
+        for loc, platforms in by_locale.items():
+            lines.append(f"🌐 {loc}")
+            for platform, stats in platforms.items():
+                lines.append(
+                    f"  • {platform.upper()}: {stats.get('views', 0)} views | "
+                    f"{stats.get('likes', 0)}👍 {stats.get('comments', 0)}💬 "
+                    f"{stats.get('shares', 0)}↗️ {stats.get('saves', 0)}🔖 | "
+                    f"ret média {stats.get('avg_view_pct', 0.0)}%"
+                )
+
+    audience = overview.get("audience") or []
+    if audience:
+        lines.append("---")
+        lines.append("👥 Audiência (seguidores):")
+        for item in audience:
+            loc = item.get("locale", "?")
+            plat = str(item.get("platform", "")).upper()
+            followers = item.get("followers_count", 0)
+            lines.append(f"  • {loc} {plat}: {followers}")
+
+    top_episodes = overview.get("top_episodes") or []
+    if top_episodes:
+        lines.append("---")
+        lines.append("🏆 Top Episódios:")
+        for idx, ep in enumerate(top_episodes[:5], start=1):
+            headline = ep.get("headline_card") or "(sem manchete)"
+            lines.append(
+                f"  {idx}. [{ep.get('locale')}] {ep.get('total_views', 0)} views — "
+                f"{headline}\n     /analyze {ep.get('episode_key')}"
+            )
+
+    return "\n".join(lines)[:4000]
+
+
+def format_episode_analysis_card(analysis: dict[str, Any]) -> str:
+    """Formata o diagnóstico detalhado de retenção por turno de um episódio."""
+    headline = analysis.get("headline_card") or "(sem manchete)"
+    lines = [
+        f"🔎 Análise [{analysis.get('locale')}] — {analysis.get('episode_key')}",
+        f"Manchete: {headline}",
+        "---",
+    ]
+
+    platforms = analysis.get("platforms") or {}
+    if not platforms:
+        lines.append("⏳ Sem snapshots capturados para este episódio.")
+    else:
+        for platform, snap in platforms.items():
+            lines.append(
+                f"• {platform.upper()}: {snap.get('views', 0)} views | "
+                f"{snap.get('likes', 0)}👍 {snap.get('comments', 0)}💬 "
+                f"{snap.get('shares', 0)}↗️ {snap.get('saves', 0)}🔖 | "
+                f"ret média {snap.get('avg_view_pct', 0.0)}%"
+            )
+
+    retention = analysis.get("retention_analysis") or {}
+    lines.append("---")
+    diagnosis = retention.get("diagnosis") or "pending_data"
+    if not retention.get("has_curve"):
+        lines.append(f"📉 Retenção: aguardando curva ({diagnosis}).")
+    else:
+        src = str(retention.get("source_platform") or "n/a").upper()
+        lines.append(f"📉 Retenção ({src}) — diagnóstico: {diagnosis}")
+        lines.append(
+            f"  Hook 3s: {retention.get('hook_hold_3s_pct')}% | "
+            f"25%: {retention.get('retention_25_pct')}% | "
+            f"50%: {retention.get('retention_50_pct')}% | "
+            f"75%: {retention.get('retention_75_pct')}% | "
+            f"Fim: {retention.get('retention_end_pct')}%"
+        )
+        dropoff = retention.get("biggest_dropoff_turn")
+        if dropoff:
+            snippet = str(dropoff.get("text") or "")[:120]
+            lines.append(
+                f"  ⚠️ Maior queda: T{dropoff.get('turn_index')} "
+                f"{str(dropoff.get('speaker', '')).upper()} "
+                f"({dropoff.get('start_s')}s–{dropoff.get('end_s')}s) "
+                f"-{dropoff.get('drop_pct')}%\n     \"{snippet}\""
+            )
+
+    comments: list[str] = []
+    for snap in platforms.values():
+        for raw_comment in snap.get("top_comments") or []:
+            text = str(raw_comment).strip()
+            if text and text not in comments:
+                comments.append(text[:120])
+    if comments:
+        lines.append("---")
+        lines.append("💬 Top comentários:")
+        for comment in comments[:5]:
+            lines.append(f"  • {comment}")
+
+    return "\n".join(lines)[:4000]
