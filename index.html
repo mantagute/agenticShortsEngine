@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agentic Shorts Engine (ASE App)</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --text: #0f172a;
+        --muted: #475569;
+        --border: #e2e8f0;
+        --accent: #2563eb;
+        --badge-bg: #fef2f2;
+        --badge-border: #fecaca;
+        --badge-text: #991b1b;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1120;
+          --card: #111827;
+          --text: #f1f5f9;
+          --muted: #94a3b8;
+          --border: #1e293b;
+          --accent: #60a5fa;
+          --badge-bg: #2a1215;
+          --badge-border: #7f1d1d;
+          --badge-text: #fca5a5;
+        }
+      }
+      body {
+        margin: 0;
+        padding: 32px 16px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.65;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 36px 32px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.85rem;
+      }
+      .subtitle {
+        margin: 0 0 24px;
+        color: var(--muted);
+        font-size: 1.02rem;
+      }
+      .yt-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px;
+        margin: 8px 0 24px;
+        background: var(--badge-bg);
+        border: 1px solid var(--badge-border);
+        border-radius: 8px;
+        color: var(--badge-text);
+        font-weight: 600;
+        font-size: 0.95rem;
+      }
+      h2 {
+        margin-top: 24px;
+        font-size: 1.15rem;
+      }
+      p,
+      li {
+        color: var(--muted);
+      }
+      a {
+        color: var(--accent);
+      }
+      .legal-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin: 24px 0 8px;
+      }
+      .btn-link {
+        display: inline-block;
+        padding: 10px 18px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.95rem;
+        color: var(--text);
+      }
+      .btn-link.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+      footer {
+        margin-top: 32px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+        font-size: 0.9rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        justify-content: space-between;
+      }
+      footer nav {
+        display: flex;
+        gap: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Agentic Shorts Engine (ASE App)</h1>
+      <p class="subtitle">
+        Private, internal creator-automation workflow for the
+        <strong>Mesa do Caos</strong> (<code>pt-BR</code>) and
+        <strong>Headline Chaos</strong> (<code>en-US</code>) channels.
+      </p>
+
+      <div class="yt-badge" aria-label="Developed with YouTube API Services">
+        <svg
+          width="28"
+          height="20"
+          viewBox="0 0 28 20"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <rect width="28" height="20" rx="4.5" fill="#FF0000" />
+          <path d="M11.5 5.8L18.6 10L11.5 14.2V5.8Z" fill="#FFFFFF" />
+        </svg>
+        <span>Developed with YouTube API Services</span>
+      </div>
+
+      <h2>About This Tool</h2>
+      <p>
+        ASE App is operated exclusively by the channel owner to produce,
+        human-review, publish, and analyze original animated satirical
+        short-form commentary videos (business, personal finance, economy, and
+        tech). Every script and video requires explicit human approval prior to
+        publication. No third-party users sign in or authorize external
+        accounts.
+      </p>
+
+      <h2>Platform Integrations &amp; Compliance</h2>
+      <ul>
+        <li>
+          <strong>YouTube API Services</strong> (Data API v3 &amp; Analytics API
+          v2) — used strictly for owner-approved video uploads and internal
+          retention analytics.
+        </li>
+        <li>
+          <strong>Meta Graph API</strong> (Instagram &amp; Facebook Reels) —
+          used for publishing approved Reels and reading performance insights.
+        </li>
+        <li>
+          <strong>TikTok Content Posting API</strong> — used for uploading
+          approved videos to the owner's TikTok account.
+        </li>
+      </ul>
+      <p>
+        By using YouTube API Services, this application adheres to the
+        <a
+          href="https://www.youtube.com/t/terms"
+          target="_blank"
+          rel="noopener noreferrer"
+          >YouTube Terms of Service</a
+        >
+        and the
+        <a
+          href="https://policies.google.com/privacy"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Google Privacy Policy</a
+        >.
+      </p>
+
+      <div class="legal-links">
+        <a class="btn-link primary" href="./privacy.html">Privacy Policy</a>
+        <a class="btn-link" href="./terms.html">Terms of Service</a>
+      </div>
+
+      <footer>
+        <span>
+          Contact:
+          <a href="mailto:gabrielmantagutejoao@gmail.com"
+            >gabrielmantagutejoao@gmail.com</a
+          >
+        </span>
+        <nav aria-label="Legal">
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="./terms.html">Terms of Service</a>
+        </nav>
+      </footer>
+    </main>
+  </body>
+</html>
