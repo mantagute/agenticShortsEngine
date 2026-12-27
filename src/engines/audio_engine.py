@@ -75,16 +75,11 @@ class AudioTurnEngine:
 
         output_master_path.parent.mkdir(parents=True, exist_ok=True)
         command: list[str] = ["ffmpeg", "-y"]
-        filter_parts: list[str] = []
-        voice_labels: list[str] = []
         max_voice_end_ms = 0
 
-        for idx, (wav_path, start_ms) in enumerate(turn_tracks):
+        for wav_path, start_ms in turn_tracks:
             command.extend(["-i", str(wav_path)])
-            label = f"v{idx}"
-            filter_parts.append(f"[{idx}:a]adelay={start_ms}|{start_ms}[{label}]")
-            voice_labels.append(f"[{label}]")
-            track_end_ms = start_ms + self.measure_wav_duration_ms(wav_path)
+            track_end_ms = max(0, start_ms) + self.measure_wav_duration_ms(wav_path)
             if track_end_ms > max_voice_end_ms:
                 max_voice_end_ms = track_end_ms
 
@@ -92,20 +87,21 @@ class AudioTurnEngine:
         total_duration_ms = max(1, max_voice_end_ms + safe_tail_pad_ms)
         total_duration_s = total_duration_ms / 1000.0
 
-        joined_voices = "".join(voice_labels)
-        if safe_tail_pad_ms > 0:
-            filter_parts.append(
-                f"{joined_voices}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
-                f"apad=whole_dur={total_duration_s:.3f},"
-                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS[voices]"
-            )
-        else:
-            filter_parts.append(
-                f"{joined_voices}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
-                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS[voices]"
-            )
+        # Canvas silencioso exato evita EOF prematuro de amix/apad no FFmpeg 6.1.
+        filter_parts: list[str] = [
+            f"anullsrc=r=48000:cl=mono:d={total_duration_s:.3f}[base]"
+        ]
+        mix_labels: list[str] = ["[base]"]
 
-        mix_labels: list[str] = ["[voices]"]
+        for idx, (_wav_path, start_ms) in enumerate(turn_tracks):
+            label = f"v{idx}"
+            safe_start_ms = max(0, start_ms)
+            filter_parts.append(
+                f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=mono,"
+                f"adelay={safe_start_ms}|{safe_start_ms}[{label}]"
+            )
+            mix_labels.append(f"[{label}]")
+
         next_input_idx = len(turn_tracks)
 
         if sfx_events:
@@ -136,20 +132,11 @@ class AudioTurnEngine:
             mix_labels.append("[bgm]")
 
         joined_all = "".join(mix_labels)
-        if len(mix_labels) == 1:
-            filter_parts.append(
-                f"{joined_all}apad=whole_dur={total_duration_s:.3f},"
-                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS,"
-                "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
-            )
-        else:
-            filter_parts.append(
-                f"{joined_all}amix=inputs={len(mix_labels)}:normalize=0:"
-                "dropout_transition=0:duration=longest,"
-                f"apad=whole_dur={total_duration_s:.3f},"
-                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS,"
-                "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
-            )
+        filter_parts.append(
+            f"{joined_all}amix=inputs={len(mix_labels)}:normalize=0:"
+            "dropout_transition=0:duration=first,"
+            "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
+        )
 
         command.extend(
             [
