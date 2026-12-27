@@ -492,7 +492,8 @@ class FacebookMetricsReader:
         try:
             page_token, _ = self._resolve_page_info(client)
             metrics_list = (
-                "blue_reels_play_count,post_impressions_unique,post_video_avg_time_watched"
+                "blue_reels_play_count,fb_reels_total_plays,"
+                "fb_reels_replay_count,post_video_avg_time_watched"
             )
             insights: dict[str, int] = {}
             ins_resp = client.get(
@@ -524,8 +525,11 @@ class FacebookMetricsReader:
             return VideoAnalyticsSnapshot(
                 platform="facebook",
                 external_video_id=external_video_id,
-                views=insights.get("blue_reels_play_count", 0),
-                reach=insights.get("post_impressions_unique", 0),
+                views=max(
+                    insights.get("fb_reels_total_plays", 0),
+                    insights.get("blue_reels_play_count", 0),
+                ),
+                reach=insights.get("blue_reels_play_count", 0),
                 comments=len(top_comments),
                 avg_watch_ms=insights.get("post_video_avg_time_watched", 0),
                 top_comments=top_comments,

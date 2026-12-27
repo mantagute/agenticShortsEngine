@@ -232,7 +232,8 @@ def test_facebook_metrics_reader_fetches_video_insights_and_audience() -> None:
                 json={
                     "data": [
                         {"name": "blue_reels_play_count", "values": [{"value": 890}]},
-                        {"name": "post_impressions_unique", "values": [{"value": 1020}]},
+                        {"name": "fb_reels_total_plays", "values": [{"value": 1020}]},
+                        {"name": "fb_reels_replay_count", "values": [{"value": 130}]},
                         {"name": "post_video_avg_time_watched", "values": [{"value": 14200}]},
                     ]
                 },
@@ -252,8 +253,8 @@ def test_facebook_metrics_reader_fetches_video_insights_and_audience() -> None:
         aud = reader.fetch_channel_audience()
 
     assert snap.platform == "facebook"
-    assert snap.views == 890
-    assert snap.reach == 1020
+    assert snap.views == 1020
+    assert snap.reach == 890
     assert snap.comments == 1
     assert snap.avg_watch_ms == 14200
     assert snap.top_comments == ["Carlão mitou!"]
