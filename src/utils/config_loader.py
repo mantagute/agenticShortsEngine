@@ -23,6 +23,7 @@ class CadenceConfig(BaseModel):
     phase: Literal["ramp_up", "scale"]
     episodes_per_locale_day: int = Field(..., ge=1, le=5)
     publish_jitter_minutes: int = Field(..., ge=0, le=120)
+    respect_publish_windows: bool = True
 
 class HitlConfig(BaseModel):
     """Modo de aprovação humana (Human-in-the-Loop) ativo no pipeline."""

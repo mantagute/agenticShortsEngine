@@ -6,6 +6,7 @@ avanço de estágios (`IDEA_FETCHED -> SCRIPTED`, `SCRIPT_APPROVED -> AUDIO_READ
 """
 
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -21,6 +22,7 @@ from src.models.episode_status import EpisodeStatus
 from src.models.publication import EpisodePublication
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.publication_repository import PublicationRepository
+from src.utils.config_loader import LocaleConfig, load_locales
 
 WORKER_ELIGIBLE_STATUSES: tuple[str, ...] = (
     EpisodeStatus.IDEA_FETCHED,
@@ -29,6 +31,24 @@ WORKER_ELIGIBLE_STATUSES: tuple[str, ...] = (
     EpisodeStatus.VISUALS_READY,
 )
 CURATION_TIMEZONE = ZoneInfo("America/Sao_Paulo")
+
+
+def is_publish_window_open(
+    locale_config: LocaleConfig,
+    now_utc: datetime,
+    episode_key: str,
+    jitter_minutes: int = 0,
+) -> bool:
+    """Verifica se a janela local de publicação está aberta após o jitter determinístico."""
+    now_local = now_utc.astimezone(ZoneInfo(locale_config.timezone))
+    if now_local.hour not in locale_config.publish_hours_local:
+        return False
+    if jitter_minutes <= 0:
+        return True
+    digest = sha256(f"{episode_key}|{now_local.date()}|{now_local.hour}".encode()).digest()
+    offset_min = int.from_bytes(digest[:2], "big") % min(jitter_minutes + 1, 55)
+    return now_local.minute >= offset_min
+
 
 class PipelineOrchestrator(BaseController):
     """Executa ticks idempotentes do pipeline completo sem duplicar trabalho."""
@@ -119,21 +139,52 @@ class PipelineOrchestrator(BaseController):
 
         return None
 
-    def process_pending_publications(self, limit: int = 5) -> list[dict[str, Any]]:
-        """Publica episódios aprovados (`PUBLISHED`) que ainda tenham redes pendentes."""
+    def process_pending_publications(
+        self,
+        limit: int = 10,
+        respect_publish_windows: bool = False,
+        locale_configs: dict[str, LocaleConfig] | None = None,
+        jitter_minutes: int = 0,
+        now_utc: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Publica episódios aprovados (`PUBLISHED`) respeitando janelas e 1 por slot."""
         approved_episodes = self.episode_repository.list_paginated(
             locale=None,
             status_enumerator=EpisodeStatus.PUBLISHED,
             limit=limit,
             page=1,
         )
-        results: list[dict[str, Any]] = []
+        configs = locale_configs if locale_configs is not None else (
+            load_locales() if respect_publish_windows else {}
+        )
+        current_utc = now_utc or datetime.now(UTC)
+
+        locales_published_in_window: set[str] = set()
+        publications_by_episode: dict[int, list[EpisodePublication]] = {}
         for episode in approved_episodes:
+            existing = self.publication_repository.list_by_episode(episode.id)
+            publications_by_episode[episode.id] = existing
+            if not respect_publish_windows or episode.locale not in configs:
+                continue
+            locale_tz = ZoneInfo(configs[episode.locale].timezone)
+            now_local = current_utc.astimezone(locale_tz)
+            for pub in existing:
+                if (
+                    pub.status == EpisodePublication.STATUS_PUBLISHED
+                    and pub.published_at is not None
+                ):
+                    pub_local = pub.published_at.astimezone(locale_tz)
+                    if (pub_local.date(), pub_local.hour) == (now_local.date(), now_local.hour):
+                        locales_published_in_window.add(episode.locale)
+                        break
+
+        results: list[dict[str, Any]] = []
+        for episode in reversed(approved_episodes):
             configured = self.publish_controller.publishers_by_locale.get(episode.locale, [])
             if not configured:
                 continue
 
-            existing = self.publication_repository.list_by_episode(episode.id)
+            existing = publications_by_episode[episode.id]
             done_platforms = {
                 pub.platform
                 for pub in existing
@@ -143,8 +194,26 @@ class PipelineOrchestrator(BaseController):
             if target_platforms.issubset(done_platforms):
                 continue
 
+            is_fresh_publish = not done_platforms
+            if (
+                is_fresh_publish
+                and respect_publish_windows
+                and episode.locale in configs
+            ):
+                if episode.locale in locales_published_in_window:
+                    continue
+                if not is_publish_window_open(
+                    configs[episode.locale],
+                    current_utc,
+                    episode.episode_key,
+                    jitter_minutes=jitter_minutes,
+                ):
+                    continue
+
             summary = self.publish_controller.publish_episode(episode.episode_key)
             results.append(summary)
+            if respect_publish_windows:
+                locales_published_in_window.add(episode.locale)
 
         return results
 

@@ -8,13 +8,18 @@ from uuid import uuid4
 
 from sqlalchemy import update
 
-from src.controllers.pipeline_orchestrator import PipelineOrchestrator
+from src.controllers.pipeline_orchestrator import (
+    PipelineOrchestrator,
+    is_publish_window_open,
+)
 from src.database import Context, SessionLocal, request_context_var
 from src.models.episode import Episode
 from src.models.episode_status import EpisodeStatus
+from src.models.publication import EpisodePublication
 from src.models.topic_status import TopicStatus
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.topic_repository import TopicRepository
+from src.utils.config_loader import LocaleConfig
 
 
 class _StubCurator:
@@ -216,3 +221,177 @@ def test_orchestrator_cleans_storage_for_old_finalized_episodes(tmp_path: Path) 
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
+
+
+def _make_locale_config(
+    locale: str,
+    timezone: str,
+    publish_hours_local: list[int],
+) -> LocaleConfig:
+    """Cria `LocaleConfig` mínima para testes de janelas de publicação."""
+    return LocaleConfig(
+        locale=locale,  # type: ignore[arg-type]
+        language_name="Test Lang",
+        timezone=timezone,
+        publish_hours_local=publish_hours_local,
+        cultural_context="Contexto de teste para validacao de janelas.",
+    )
+
+
+def test_is_publish_window_open_timezone_and_jitter() -> None:
+    """Valida fuso horário (`America/New_York` / `America/Sao_Paulo`) e jitter determinístico."""
+    br_cfg = _make_locale_config("pt-BR", "America/Sao_Paulo", [12, 19])
+    us_cfg = _make_locale_config("en-US", "America/New_York", [11, 18])
+
+    # 15:00 UTC == 12:00 BRT (aberta para BR) e 10:00 EST no inverno (fechada para US)
+    now_15_utc = datetime(2026, 12, 26, 15, 30, tzinfo=UTC)
+    assert is_publish_window_open(br_cfg, now_15_utc, "ep-1", jitter_minutes=15) is True
+    assert is_publish_window_open(us_cfg, now_15_utc, "ep-1", jitter_minutes=15) is False
+
+    # 16:20 UTC == 11:20 EST (aberta para US) e 13:20 BRT (fechada para BR)
+    now_16_utc = datetime(2026, 12, 26, 16, 20, tzinfo=UTC)
+    assert is_publish_window_open(us_cfg, now_16_utc, "ep-1", jitter_minutes=15) is True
+    assert is_publish_window_open(br_cfg, now_16_utc, "ep-1", jitter_minutes=15) is False
+
+    # Encontrar um episode_key com offset > 0 para testar bloqueio antes do minuto de jitter.
+    blocked_found = False
+    for idx in range(50):
+        candidate_key = f"ep-jitter-{idx}"
+        at_min_0 = datetime(2026, 12, 26, 15, 0, tzinfo=UTC)
+        at_min_15 = datetime(2026, 12, 26, 15, 15, tzinfo=UTC)
+        if not is_publish_window_open(br_cfg, at_min_0, candidate_key, jitter_minutes=15):
+            assert is_publish_window_open(br_cfg, at_min_15, candidate_key, jitter_minutes=15)
+            blocked_found = True
+            break
+    assert blocked_found is True
+
+
+def test_process_pending_publications_respects_windows_fifo_and_partial_retries(
+    tmp_path: Path,
+) -> None:
+    """Fora da janela segura novos posts; na janela sai 1 FIFO por idioma; retry parcial passa."""
+
+    class _FakePublisher:
+        def __init__(self, platform: str) -> None:
+            self.platform = platform
+
+    class _RecordingPublishController:
+        def __init__(self) -> None:
+            self.published_keys: list[str] = []
+            self.publishers_by_locale = {
+                "pt-BR": [_FakePublisher("youtube"), _FakePublisher("instagram")],
+                "en-US": [_FakePublisher("youtube")],
+            }
+
+        def publish_episode(self, episode_key: str) -> dict[str, Any]:
+            self.published_keys.append(episode_key)
+            return {"episode_key": episode_key, "publications": []}
+
+    class _FakeEpisode:
+        def __init__(self, ep_id: int, ep_key: str, locale: str) -> None:
+            self.id = ep_id
+            self.episode_key = ep_key
+            self.locale = locale
+
+    class _FakePub:
+        def __init__(self, platform: str, status: str, published_at: datetime | None) -> None:
+            self.platform = platform
+            self.status = status
+            self.published_at = published_at
+
+    class _FakeEpisodeRepo:
+        def __init__(self, items: list[_FakeEpisode]) -> None:
+            self._items = items
+
+        def list_paginated(self, **kwargs: Any) -> list[_FakeEpisode]:
+            del kwargs
+            return self._items
+
+    class _FakePubRepo:
+        def __init__(self, mapping: dict[int, list[_FakePub]]) -> None:
+            self._mapping = mapping
+
+        def list_by_episode(self, episode_id: int) -> list[_FakePub]:
+            return self._mapping.get(episode_id, [])
+
+    # list_paginated vem do mais novo para o mais antigo; FIFO deve escolher `ep-br-old`.
+    ep_br_new = _FakeEpisode(3, "ep-br-new", "pt-BR")
+    ep_br_old = _FakeEpisode(2, "ep-br-old", "pt-BR")
+    ep_br_partial = _FakeEpisode(1, "ep-br-partial", "pt-BR")
+
+    br_cfg = _make_locale_config("pt-BR", "America/Sao_Paulo", [12, 19])
+    locales = {"pt-BR": br_cfg}
+
+    # Fora da janela (10:00 BRT = 13:00 UTC): só retry parcial deve rodar.
+    pub_ctrl = _RecordingPublishController()
+    orch = PipelineOrchestrator.__new__(PipelineOrchestrator)
+    orch.publish_controller = pub_ctrl  # type: ignore[assignment]
+    orch.episode_repository = _FakeEpisodeRepo([ep_br_new, ep_br_old, ep_br_partial])  # type: ignore[assignment]
+    orch.publication_repository = _FakePubRepo(  # type: ignore[assignment]
+        {
+            1: [
+                _FakePub(
+                    "youtube",
+                    EpisodePublication.STATUS_PUBLISHED,
+                    datetime(2026, 12, 26, 1, 0, tzinfo=UTC),
+                )
+            ],
+            2: [],
+            3: [],
+        }
+    )
+
+    outside_results = orch.process_pending_publications(
+        respect_publish_windows=True,
+        locale_configs=locales,
+        jitter_minutes=0,
+        now_utc=datetime(2026, 12, 26, 13, 30, tzinfo=UTC),
+    )
+    assert len(outside_results) == 1
+    assert pub_ctrl.published_keys == ["ep-br-partial"]
+
+    # Dentro da janela (12:30 BRT = 15:30 UTC): apenas 1 novo episódio (FIFO: ep-br-old).
+    pub_ctrl_open = _RecordingPublishController()
+    orch.publish_controller = pub_ctrl_open  # type: ignore[assignment]
+    orch.episode_repository = _FakeEpisodeRepo([ep_br_new, ep_br_old])  # type: ignore[assignment]
+    orch.publication_repository = _FakePubRepo({2: [], 3: []})  # type: ignore[assignment]
+
+    open_results = orch.process_pending_publications(
+        respect_publish_windows=True,
+        locale_configs=locales,
+        jitter_minutes=0,
+        now_utc=datetime(2026, 12, 26, 15, 30, tzinfo=UTC),
+    )
+    assert len(open_results) == 1
+    assert pub_ctrl_open.published_keys == ["ep-br-old"]
+
+    # Se já saiu 1 episódio na janela atual (12:05 BRT), bloqueia o segundo.
+    pub_ctrl_cap = _RecordingPublishController()
+    orch.publish_controller = pub_ctrl_cap  # type: ignore[assignment]
+    ep_br_already = _FakeEpisode(4, "ep-br-already", "pt-BR")
+    orch.episode_repository = _FakeEpisodeRepo([ep_br_new, ep_br_already])  # type: ignore[assignment]
+    orch.publication_repository = _FakePubRepo(  # type: ignore[assignment]
+        {
+            3: [],
+            4: [
+                _FakePub(
+                    "youtube",
+                    EpisodePublication.STATUS_PUBLISHED,
+                    datetime(2026, 12, 26, 15, 5, tzinfo=UTC),
+                ),
+                _FakePub(
+                    "instagram",
+                    EpisodePublication.STATUS_PUBLISHED,
+                    datetime(2026, 12, 26, 15, 6, tzinfo=UTC),
+                ),
+            ],
+        }
+    )
+    capped_results = orch.process_pending_publications(
+        respect_publish_windows=True,
+        locale_configs=locales,
+        jitter_minutes=0,
+        now_utc=datetime(2026, 12, 26, 15, 30, tzinfo=UTC),
+    )
+    assert capped_results == []
+    assert pub_ctrl_cap.published_keys == []

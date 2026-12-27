@@ -93,7 +93,10 @@ def run_single_cycle(enable_curation: bool = True) -> dict[str, object]:
                 episodes_per_locale_day=engine_settings.cadence.episodes_per_locale_day,
             )
 
-        publications = orchestrator.process_pending_publications()
+        publications = orchestrator.process_pending_publications(
+            respect_publish_windows=engine_settings.cadence.respect_publish_windows,
+            jitter_minutes=engine_settings.cadence.publish_jitter_minutes,
+        )
         work_result = orchestrator.process_next_work_item()
         cleaned_keys = orchestrator.run_storage_cleanup(retention_days=STORAGE_RETENTION_DAYS)
 

@@ -1,7 +1,7 @@
 locale: en-US
 language_name: "American English"
 timezone: "America/New_York"
-publish_hours_local: [12, 19]
+publish_hours_local: [11, 18]
 cultural_context: "US urban/internet life: rent prices, LinkedIn hustle culture, Bay Area tech bros, corporate layoffs, TikTok trends."
 forbidden_cliches:
   - "At the end of the day"
