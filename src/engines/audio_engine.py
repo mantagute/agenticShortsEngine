@@ -96,13 +96,13 @@ class AudioTurnEngine:
         if safe_tail_pad_ms > 0:
             filter_parts.append(
                 f"{joined_voices}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
-                f"apad=pad_dur={safe_tail_pad_ms / 1000.0:.3f},"
-                f"atrim=0:{total_duration_s:.3f}[voices]"
+                f"apad=whole_dur={total_duration_s:.3f},"
+                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS[voices]"
             )
         else:
             filter_parts.append(
                 f"{joined_voices}amix=inputs={len(turn_tracks)}:normalize=0:dropout_transition=0,"
-                f"atrim=0:{total_duration_s:.3f}[voices]"
+                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS[voices]"
             )
 
         mix_labels: list[str] = ["[voices]"]
@@ -138,12 +138,16 @@ class AudioTurnEngine:
         joined_all = "".join(mix_labels)
         if len(mix_labels) == 1:
             filter_parts.append(
-                f"{joined_all}loudnorm=I=-14:TP=-1.0:LRA=11[master]"
+                f"{joined_all}apad=whole_dur={total_duration_s:.3f},"
+                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS,"
+                "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
             )
         else:
             filter_parts.append(
                 f"{joined_all}amix=inputs={len(mix_labels)}:normalize=0:"
-                "dropout_transition=0:duration=first,"
+                "dropout_transition=0:duration=longest,"
+                f"apad=whole_dur={total_duration_s:.3f},"
+                f"atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS,"
                 "loudnorm=I=-14:TP=-1.0:LRA=11[master]"
             )
 
