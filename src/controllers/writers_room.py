@@ -39,6 +39,15 @@ PT_BR_FORBIDDEN_CALQUES: tuple[str, ...] = (
     "reais salários",
     "reais salarios",
 )
+EN_US_FORBIDDEN_PT_MARKERS: tuple[str, ...] = (
+    "comenta aí",
+    "comenta ai",
+    "você",
+    "voce ",
+    "tá certo",
+    "ta certo",
+    "nessa?",
+)
 
 GOLD_FEW_SHOT_BY_LOCALE: dict[str, str] = {
     "pt-BR": (
@@ -331,6 +340,11 @@ class WritersRoomController(BaseController):
             EpisodeScriptSchema.model_json_schema(),
             ensure_ascii=False,
         )
+        cta_example = (
+            "'Enzo tá certo ou viajou nessa? Comenta aí! 👇'"
+            if episode.locale.lower().startswith("pt")
+            else "'Is Brad right or completely out of touch? Drop a comment! 👇'"
+        )
         system_prompt = (
             "You are the Ruthless Script Critic & Formatter. Punch up the satire, cut filler, "
             "remove forbidden_cliches, end on a sharp contradiction (no moral lesson), and "
@@ -376,10 +390,10 @@ class WritersRoomController(BaseController):
             "with the peer's real `display_name`.\n"
             "12. YouTube Packaging (`youtube_title` & `engagement_cta`): set `youtube_title` "
             "to a punchy, curiosity-driven YouTube Shorts title (45-68 chars, NO '#Shorts' "
-            "tag, natural spoken pt-BR or en-US highlighting the characters' clash — NOT a "
-            "dry newspaper headline). Set `engagement_cta` to 1 short provocative question "
-            "about this episode's debate to spark comments (e.g. 'Enzo tá certo ou viajou "
-            "nessa? Comenta aí! 👇' / 'Is Brad right or completely out of touch? 👇').\n"
+            f"tag, 100% in {locale_config.language_name} highlighting the characters' clash — "
+            "NOT a dry newspaper headline). Set `engagement_cta` to 1 short provocative question "
+            f"100% in {locale_config.language_name} (ZERO words from any other language) to "
+            f"spark comments (e.g. {cta_example}).\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 
@@ -457,6 +471,24 @@ class WritersRoomController(BaseController):
                 return (
                     f"Literal English calques found in pt-BR: {calques_found}. "
                     "Rewrite them into natural spoken Brazilian Portuguese."
+                )
+
+        if locale.lower().startswith("en"):
+            packaging_en_text = " ".join(
+                [
+                    (script.youtube_title or "").lower(),
+                    (script.engagement_cta or "").lower(),
+                ]
+            )
+            pt_leaks = [
+                marker
+                for marker in EN_US_FORBIDDEN_PT_MARKERS
+                if marker in packaging_en_text
+            ]
+            if pt_leaks:
+                return (
+                    f"Portuguese text leaked into en-US packaging: {pt_leaks}. "
+                    "Rewrite youtube_title and engagement_cta 100% in natural American English."
                 )
 
         cliches = script.find_forbidden_cliches(forbidden_cliches)

@@ -229,6 +229,11 @@ def test_instagram_reels_publisher_creates_polls_and_publishes(tmp_path: Path) -
             return httpx2.Response(200, json={"status_code": next(statuses)})
         if request.method == "POST" and url.endswith("/ig-1/media_publish"):
             return httpx2.Response(200, json={"id": "ig-999"})
+        if request.method == "GET" and "/ig-999" in url:
+            return httpx2.Response(
+                200,
+                json={"permalink": "https://www.instagram.com/reel/Cxyz123AbC/"},
+            )
         return httpx2.Response(404)
 
     with httpx2.Client(transport=httpx2.MockTransport(_handler)) as mock_client:
@@ -244,7 +249,7 @@ def test_instagram_reels_publisher_creates_polls_and_publishes(tmp_path: Path) -
 
     assert result.platform == "instagram"
     assert result.external_video_id == "ig-999"
-    assert result.external_url == "https://www.instagram.com/reel/ig-999/"
+    assert result.external_url == "https://www.instagram.com/reel/Cxyz123AbC/"
 
 
 def test_tiktok_publisher_draft_and_direct_modes(tmp_path: Path) -> None:

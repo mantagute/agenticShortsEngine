@@ -237,10 +237,9 @@ def test_publish_controller_prefers_youtube_title_and_custom_cta(tmp_path: Path)
         req = yt_stub.last_request
         assert req.title == "Salário derretendo e o Enzo achando lindo"
         assert req.description.startswith(
-            "Salário derretendo e o Enzo achando lindo\n"
-            "Salários reais têm a pior queda no Reino Unido"
+            "O Enzo tá certo ou viajou nessa? Comenta!"
         )
-        assert "O Enzo tá certo ou viajou nessa? Comenta!" in req.description
+        assert req.title not in req.description
     finally:
         request_context_var.reset(reset_token)
         database_session.close()

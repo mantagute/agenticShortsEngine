@@ -74,6 +74,19 @@ class InstagramReelsPublisher:
             )
             self._check_response(publish_resp)
             media_id = str(publish_resp.json()["id"])
+
+            permalink = f"https://www.instagram.com/reel/{media_id}/"
+            try:
+                perma_resp = client.get(
+                    f"{META_GRAPH_BASE_URL}/{media_id}",
+                    params={"fields": "permalink", "access_token": self.access_token},
+                )
+                if perma_resp.status_code < 400:
+                    fetched = str(perma_resp.json().get("permalink", "")).strip()
+                    if fetched:
+                        permalink = fetched
+            except (httpx2.HTTPError, ValueError):
+                pass
         except ProviderCallError:
             raise
         except (httpx2.HTTPError, KeyError, ValueError) as ig_error:
@@ -89,7 +102,7 @@ class InstagramReelsPublisher:
             platform="instagram",
             provider_name=self.provider_name,
             external_video_id=media_id,
-            external_url=f"https://www.instagram.com/reel/{media_id}/",
+            external_url=permalink,
             quota_units=1,
             cost_micros=0,
         )

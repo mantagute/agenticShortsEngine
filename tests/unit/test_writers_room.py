@@ -222,3 +222,46 @@ def test_writers_room_validator_rejects_long_headline_and_ptbr_calque() -> None:
     )
     assert isinstance(calque_err, str)
     assert "vegetais festivos" in calque_err
+
+
+def test_writers_room_validator_rejects_portuguese_leak_in_en_us_cta() -> None:
+    """Rejeita vazamento de português em `engagement_cta` no locale `en-US`."""
+    clean_ending = (
+        "Not just coffee, it is micro-lot bean roasted on a mountain "
+        "and I forgot my wallet in the car."
+    )
+    allowed = {
+        "intelectual": ["neutro", "falando", "desprezo", "chocado"],
+        "ira": ["neutro", "falando", "indignado", "chocado"],
+        "caotico": ["neutro", "falando", "chocado", "desprezo"],
+    }
+
+    leaked_payload = json.loads(_build_script_json(clean_ending))
+    leaked_payload["youtube_title"] = "UK Owed 27B in Taxes and Brad Calls It Cash Flow"
+    leaked_payload["engagement_cta"] = (
+        "Is dodging the tax man just a liquidity pivot? Comenta aí! 👇"
+    )
+    leak_err = WritersRoomController._validate_candidate(
+        raw_json=json.dumps(leaked_payload, ensure_ascii=False),
+        forbidden_cliches=[],
+        allowed_emotions=allowed,
+        locale="en-US",
+    )
+    assert isinstance(leak_err, str)
+    assert "comenta aí" in leak_err
+
+    clean_payload = json.loads(_build_script_json(clean_ending))
+    clean_payload["youtube_title"] = "UK Owed 27B in Taxes and Brad Calls It Cash Flow"
+    clean_payload["engagement_cta"] = (
+        "Is dodging the tax man just a liquidity pivot? Drop a comment!"
+    )
+    validated = WritersRoomController._validate_candidate(
+        raw_json=json.dumps(clean_payload, ensure_ascii=False),
+        forbidden_cliches=[],
+        allowed_emotions=allowed,
+        locale="en-US",
+    )
+    assert not isinstance(validated, str)
+    assert validated.engagement_cta == (
+        "Is dodging the tax man just a liquidity pivot? Drop a comment!"
+    )

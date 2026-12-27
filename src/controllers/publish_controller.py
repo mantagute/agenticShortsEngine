@@ -240,8 +240,7 @@ class PublishController(BaseController):
         base_tags = BASE_TAGS_BY_LOCALE.get(episode.locale, BASE_TAGS_BY_LOCALE["en-US"])
         tags = self._extract_dynamic_tags(episode, base_tags)
         hashtags = " ".join(f"#{tag}" for tag in base_tags[:5])
-        desc_header = title if title == headline else f"{title}\n{headline}"
-        description = f"{desc_header}\n\n{cta}{source_line}\n\n{hashtags}"
+        description = f"{cta}{source_line}\n\n{hashtags}"
 
         public_video_url = (
             f"{self.public_media_base_url}/episodes/{episode.episode_key}/final.mp4"
