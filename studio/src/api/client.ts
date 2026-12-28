@@ -1,0 +1,124 @@
+/**
+ * @file Cliente HTTP tipado da Control Plane API para o Studio Web (`studio/`).
+ *
+ * Usa exclusivamente sessão por cookie `HttpOnly; SameSite=Strict` enviada
+ * automaticamente pelo navegador (`credentials: "same-origin"`), sem armazenar
+ * nenhum segredo em `localStorage` ou memória acessível via JavaScript.
+ */
+
+import type {
+  AnalyticsOverview,
+  EpisodeAnalytics,
+  EpisodeItem,
+  LocaleFilter,
+} from "../types";
+
+/** Erro tipado preservando `status`, `code` e mensagem amigável da API. */
+export class StudioApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "StudioApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Executa chamada HTTP autenticada via cookie `HttpOnly` e valida o status. */
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    let message = `Request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as {
+        code?: string;
+        translation?: string;
+        description?: string;
+      };
+      code = payload.code ?? code;
+      message = payload.translation ?? payload.description ?? message;
+    } catch {
+      // Mantém a mensagem padrão caso a resposta não seja JSON.
+    }
+    throw new StudioApiError(response.status, code, message);
+  }
+
+  return (await response.json()) as T;
+}
+
+/** Autentica o operador e grava o cookie `HttpOnly` de sessão (12h). */
+export function loginStudio(token: string): Promise<{ authenticated: boolean }> {
+  return apiFetch<{ authenticated: boolean }>("/studio/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+/** Revoga o cookie `HttpOnly` de sessão no servidor. */
+export function logoutStudio(): Promise<{ authenticated: boolean }> {
+  return apiFetch<{ authenticated: boolean }>("/studio/auth/logout", {
+    method: "POST",
+  });
+}
+
+/** Verifica se o navegador já possui uma sessão `HttpOnly` ativa. */
+export function checkStudioSession(): Promise<{ authenticated: boolean }> {
+  return apiFetch<{ authenticated: boolean }>("/studio/auth/me");
+}
+
+/** Consulta `GET /analytics/overview` com filtro opcional de idioma. */
+export function getAnalyticsOverview(
+  locale: LocaleFilter = "all",
+  limit = 30
+): Promise<AnalyticsOverview> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (locale !== "all") {
+    params.set("locale", locale);
+  }
+  return apiFetch<AnalyticsOverview>(`/analytics/overview?${params.toString()}`);
+}
+
+/** Consulta `GET /analytics/episode/{episodeKey}` com análise de retenção. */
+export function getEpisodeAnalytics(episodeKey: string): Promise<EpisodeAnalytics> {
+  return apiFetch<EpisodeAnalytics>(`/analytics/episode/${episodeKey}`);
+}
+
+/** Lista episódios recentes via `GET /episodes` com filtros opcionais. */
+export function listEpisodes(
+  locale: LocaleFilter = "all",
+  status?: string,
+  limit = 40
+): Promise<EpisodeItem[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (locale !== "all") {
+    params.set("locale", locale);
+  }
+  if (status) {
+    params.set("status", status);
+  }
+  return apiFetch<EpisodeItem[]>(`/episodes?${params.toString()}`);
+}
+
+/** Re-enfileira um episódio em `FAILED` via `PATCH /episode/{episodeKey}`. */
+export function requeueFailedEpisode(episodeKey: string): Promise<EpisodeItem> {
+  return apiFetch<EpisodeItem>(`/episode/${episodeKey}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      action: "REQUEUE",
+      reason: "Manual requeue triggered from Studio Web",
+      actor: "studio_web",
+    }),
+  });
+}
+

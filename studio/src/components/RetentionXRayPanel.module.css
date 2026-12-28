@@ -1,0 +1,96 @@
+.headerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.titleGroup h2 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+}
+
+.checkpoints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.checkpointLabel {
+  margin: 0 0 4px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.checkpointValue {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.chartWrap {
+  width: 100%;
+  height: 260px;
+}
+
+.gridTwo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 18px;
+}
+
+@media (max-width: 900px) {
+  .gridTwo {
+    grid-template-columns: 1fr;
+  }
+}
+
+.turnList {
+  display: grid;
+  gap: 10px;
+}
+
+.turnRow {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.turnDropoff {
+  border-color: rgba(239, 68, 68, 0.7);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.turnHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
+}
+
+.turnText {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.sideStack {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.commentList {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--text);
+}

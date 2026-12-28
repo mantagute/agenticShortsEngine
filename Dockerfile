@@ -13,6 +13,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
+# ---- Stage 0: Studio Web static build (Vite + React + TS) ----
+FROM node:22-slim AS studio-build
+
+WORKDIR /studio
+COPY studio/package*.json ./
+RUN npm ci
+COPY studio ./
+RUN npm run build
+
 # ---- Target 1: Control Plane API & Telegram HITL Bot (leve) ----
 FROM base AS api
 
@@ -21,6 +30,7 @@ RUN pip install --no-cache-dir -r requirements-api.txt
 
 COPY config ./config
 COPY src ./src
+COPY --from=studio-build /studio/dist ./studio/dist
 
 EXPOSE 8000
 CMD ["uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,0 +1,13 @@
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.errorCell {
+  max-width: 260px;
+  color: #fca5a5;
+  font-size: 0.78rem;
+  word-break: break-word;
+}

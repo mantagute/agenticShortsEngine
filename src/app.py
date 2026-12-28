@@ -4,7 +4,10 @@ Monta a aplicação conectando tradutores de erro, middlewares na ordem exata
 de casca de cebola e todas as rotas REST expostas pelo serviço.
 """
 
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from src.errors import register_exception_handlers
 from src.middlewares import (
@@ -16,6 +19,7 @@ from src.middlewares import (
 from src.resources.analytics import AnalyticsResource
 from src.resources.episode import EpisodeResource
 from src.resources.health import HealthResource
+from src.resources.studio_auth import StudioAuthResource
 from src.resources.topic import TopicResource
 
 
@@ -103,6 +107,30 @@ def create_app() -> FastAPI:
         analytics_resource.on_get_episode,
         methods=["GET"],
     )
+    studio_auth_resource = StudioAuthResource()
+    application.add_api_route(
+        "/studio/auth/login",
+        studio_auth_resource.on_post_login,
+        methods=["POST"],
+    )
+    application.add_api_route(
+        "/studio/auth/logout",
+        studio_auth_resource.on_post_logout,
+        methods=["POST"],
+    )
+    application.add_api_route(
+        "/studio/auth/me",
+        studio_auth_resource.on_get_me,
+        methods=["GET"],
+    )
+
+    studio_dist = Path("studio/dist")
+    if (studio_dist / "index.html").is_file():
+        application.mount(
+            "/studio",
+            StaticFiles(directory=studio_dist, html=True),
+            name="studio",
+        )
 
     return application
 

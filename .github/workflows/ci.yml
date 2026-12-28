@@ -76,3 +76,29 @@ jobs:
       - name: TypeScript typecheck
         working-directory: renderer
         run: npx tsc --noEmit
+
+  studio-build:
+    name: Studio Web Typecheck & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: studio/package-lock.json
+
+      - name: Install studio dependencies
+        working-directory: studio
+        run: npm ci
+
+      - name: TypeScript typecheck
+        working-directory: studio
+        run: npx tsc --noEmit
+
+      - name: Production build
+        working-directory: studio
+        run: npm run build

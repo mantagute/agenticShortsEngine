@@ -21,6 +21,8 @@ def register_session_manager_middleware(application: FastAPI) -> None:
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         """Anexa sessão SQLAlchemy ao contexto e garante rollback/fechamento."""
+        if request.url.path == "/studio" or request.url.path.startswith("/studio/"):
+            return await call_next(request)
         request_context = get_current_context()
         database_session = SessionLocal()
         request_context.db_session = database_session
