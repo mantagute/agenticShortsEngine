@@ -18,6 +18,7 @@ from src.engines.veo_job_queue import (
     enqueue_veo_job,
     list_queued_veo_jobs,
     read_veo_job,
+    requeue_failed_veo_job,
     update_veo_job,
 )
 from src.ports.asr_port import AlignedWord
@@ -209,3 +210,125 @@ def test_veo_job_queue_lifecycle(tmp_path: Path) -> None:
     )
     assert failed is not None and failed["status"] == "FAILED"
     assert failed["error"] == "ffmpeg exit 1"
+
+    retried, reason = requeue_failed_veo_job("ep-queue-1", storage_root=tmp_path)
+    assert reason is None
+    assert retried is not None and retried["status"] == "QUEUED"
+    assert retried["error"] is None
+
+    _, not_failed_reason = requeue_failed_veo_job("ep-queue-1", storage_root=tmp_path)
+    assert not_failed_reason == "not_failed"
+
+    _, missing_job_reason = requeue_failed_veo_job("missing", storage_root=tmp_path)
+    assert missing_job_reason == "not_found"
+
+    clip.unlink()
+    update_veo_job("ep-queue-1", status="FAILED", error="boom", storage_root=tmp_path)
+    _, clips_missing_reason = requeue_failed_veo_job("ep-queue-1", storage_root=tmp_path)
+    assert clips_missing_reason == "clips_missing"
+
+
+def test_probe_mp4_duration_ms_pure_python_and_invalid_bytes(tmp_path: Path) -> None:
+    """Extrai duração via parser ISO BMFF puro (`moov/mvhd`) e tolera arquivo inválido."""
+    import io
+    from unittest.mock import patch
+
+    from src.engines.veo_slot_store import (
+        delete_veo_slot,
+        get_veo_slot_file_path,
+        list_veo_slots_summary,
+        probe_mp4_duration_ms,
+        resolve_ordered_slot_clips,
+        save_veo_slot,
+    )
+
+    clip = _make_synthetic_clip(tmp_path / "sample.mp4", duration_s=1.8)
+    with patch("src.engines.veo_slot_store.shutil.which", return_value=None):
+        measured = probe_mp4_duration_ms(clip)
+    assert measured is not None
+    assert 1650 <= measured <= 1950
+
+    corrupt = tmp_path / "bad.mp4"
+    corrupt.write_bytes(b"not-a-valid-mp4")
+    with patch("src.engines.veo_slot_store.shutil.which", return_value=None):
+        assert probe_mp4_duration_ms(corrupt) is None
+
+    # Ciclo completo de slots persistidos + substituição individual.
+    raw_bytes = clip.read_bytes()
+    save_veo_slot("ep-slot-1", 0, io.BytesIO(raw_bytes), "take_a.mp4", storage_root=tmp_path)
+    save_veo_slot("ep-slot-1", 2, io.BytesIO(raw_bytes), "take_c.mp4", storage_root=tmp_path)
+
+    summary = list_veo_slots_summary("ep-slot-1", expected_shots=3, storage_root=tmp_path)
+    assert summary["uploaded_count"] == 2
+    assert summary["missing_shot_indices"] == [1]
+    assert summary["tiktok_monetizable"] is False
+    assert 3300 <= summary["total_duration_ms"] <= 3900
+
+    # Substitui apenas o slot 0 sem perder o slot 2.
+    shorter = _make_synthetic_clip(tmp_path / "short.mp4", duration_s=0.8)
+    save_veo_slot(
+        "ep-slot-1",
+        0,
+        io.BytesIO(shorter.read_bytes()),
+        "take_a_v2.mp4",
+        storage_root=tmp_path,
+    )
+    updated = list_veo_slots_summary("ep-slot-1", expected_shots=3, storage_root=tmp_path)
+    assert updated["uploaded_count"] == 2
+    assert updated["slots"][0]["original_filename"] == "take_a_v2.mp4"
+    assert updated["slots"][1]["original_filename"] == "take_c.mp4"
+    assert get_veo_slot_file_path("ep-slot-1", 0, storage_root=tmp_path) is not None
+    assert get_veo_slot_file_path("ep-slot-1", 1, storage_root=tmp_path) is None
+
+    ordered = resolve_ordered_slot_clips("ep-slot-1", storage_root=tmp_path)
+    assert [idx for idx, _ in ordered] == [0, 2]
+
+    assert delete_veo_slot("ep-slot-1", 0, storage_root=tmp_path) is True
+    assert delete_veo_slot("ep-slot-1", 0, storage_root=tmp_path) is False
+    after_del = list_veo_slots_summary("ep-slot-1", expected_shots=3, storage_root=tmp_path)
+    assert after_del["uploaded_count"] == 1
+    assert after_del["missing_shot_indices"] == [0, 1]
+
+
+def test_veo_controller_uses_shot_indices_for_metadata_resolution() -> None:
+    """`shot_indices` garante que slots fora de sequência contínua usem a fala correta."""
+    from src.controllers.veo_controller import VeoController
+    from src.schemas.script_schema import EpisodeScriptSchema
+
+    cast = [
+        ("intelectual", "desprezo"),
+        ("ira", "indignado"),
+        ("caotico", "falando"),
+    ]
+    script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Debate teste",
+            "bgm_mood": "studio_groove",
+            "turns": [
+                {
+                    "index": idx,
+                    "speaker": cast[idx % 3][0],
+                    "emotion": cast[idx % 3][1],
+                    "tts_style": "satirico",
+                    "text": (
+                        f"Turno numero {idx} trazendo contexto pratico "
+                        "e bem objetivo sobre o absurdo do dia agora."
+                    ),
+                    "interrupt_prev_ms": 0 if idx == 0 else (150 if idx in (1, 2) else 0),
+                    "camera_shot": "closeup",
+                    "reaction_cutaway": None,
+                    "sfx": None,
+                }
+                for idx in range(9)
+            ],
+            "catchphrases_used": [],
+            "callback_ref": None,
+        }
+    )
+
+    speaker_0, _, text_0 = VeoController._resolve_clip_metadata(script, 0)
+    speaker_2, _, text_2 = VeoController._resolve_clip_metadata(script, 2)
+    assert speaker_0 == "intelectual"
+    assert "Turno numero 0" in text_0
+    assert speaker_2 == "caotico"
+    assert "Turno numero 2" in text_2

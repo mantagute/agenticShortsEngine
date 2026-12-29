@@ -1,95 +1,130 @@
 /**
- * @file Painel `Veo Studio` para geração de prompts 9:16 e montagem Cinema 3D.
+ * @file Painel orquestrador `Veo Studio` para fluxo híbrido Veo 3.1 + Cinema 3D.
  *
- * Permite escolher um episódio, compilar prompts otimizados para Google Flow
- * (Veo 3.1, 2 personagens por cena em ordem de prioridade), enviar os clipes
- * `.mp4` na ordem desejada, configurar BGM/legendas/card e visualizar o preview.
+ * Gerencia filtro de fila Veo manual, troca de trilha, carregamento do episódio,
+ * polling de 4s na fila assíncrona, slots persistidos e delega a UI para
+ * `VeoPromptList` e `VeoClipAssembler`.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ChangeEvent } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  Clapperboard,
-  Copy,
-  Download,
-  RotateCcw,
-  Sparkles,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { ArrowLeftRight, Sparkles } from "lucide-react";
 
 import {
   assembleVeoEpisode,
+  deleteVeoSlot,
   generateEpisodeVeoShots,
   getEpisodeDetail,
   getVeoJobStatus,
+  getVeoSlots,
   retryVeoJob,
+  setEpisodeProductionTrack,
+  uploadVeoSlot,
 } from "../api/client";
 import type {
   EpisodeDetail,
   EpisodeItem,
+  ProductionTrack,
   VeoAssembleResponse,
   VeoJobStatusResponse,
+  VeoSlotItem,
+  VeoSlotsSummary,
 } from "../types";
+import { VeoClipAssembler } from "./VeoClipAssembler";
+import type { VeoAssemblyOptions } from "./VeoClipAssembler";
+import { VeoPromptList } from "./VeoPromptList";
 import styles from "./VeoStudioPanel.module.css";
 
 /** Props esperadas pelo painel `VeoStudioPanel`. */
 export type VeoStudioPanelProps = {
   /** Lista de episódios recentes disponíveis para seleção. */
   episodes: EpisodeItem[];
-  /** Callback acionado após montagem concluída para atualizar a fila/overview. */
+  /** Episódio pré-selecionado opcional vindo da aba Production Queue. */
+  initialEpisodeKey?: string | null;
+  /** Callback acionado após montagem ou troca de trilha para atualizar a fila/overview. */
   onAssembled: () => Promise<void>;
 };
 
-const BGM_OPTIONS = [
-  { value: "studio_groove", label: "Studio Groove (Rhodes suave)" },
-  { value: "tense_comedic", label: "Tense Comedic (debate quente)" },
-  { value: "upbeat_satire", label: "Upbeat Satire (irônico/leve)" },
-];
+const DEFAULT_OPTIONS: VeoAssemblyOptions = {
+  bgmMood: "studio_groove",
+  partNumber: "",
+  includeBgm: true,
+  showHeadlineCard: true,
+  showSubtitles: true,
+  autoTrimSilence: true,
+  submitForApproval: true,
+};
 
-/** Exibe nome legível da persona respeitando o idioma do episódio. */
-function formatSpeakerName(speaker: string, locale: string): string {
-  const isPt = locale.toLowerCase().startsWith("pt");
-  if (speaker === "intelectual") {
-    return isPt ? "Enzo" : "Brad";
-  }
-  if (speaker === "ira") {
-    return isPt ? "Sol" : "River";
-  }
-  if (speaker === "caotico") {
-    return isPt ? "Carlão" : "Steve";
-  }
-  return speaker;
+/** Verifica se o episódio pertence à fila operacional Veo manual. */
+function isVeoQueueEpisode(ep: EpisodeItem): boolean {
+  return ep.status === "SCRIPT_APPROVED" && ep.visual_renderer === "veo_manual";
 }
 
-/** Formata duração em milissegundos como `XX.Xs`. */
-function formatSeconds(ms: number): string {
-  return `${(ms / 1000).toFixed(1)}s`;
+/** Traduz `visual_renderer` para badge legível de trilha. */
+function formatTrackLabel(visualRenderer: string | null | undefined): string {
+  if (visualRenderer === "veo_manual") {
+    return "Trilha: Veo Manual";
+  }
+  if (visualRenderer === "remotion_2d") {
+    return "Trilha: 2D Auto";
+  }
+  if (visualRenderer === "veo_remotion_cinema_3d") {
+    return "Veo Cinema 3D";
+  }
+  return visualRenderer ? `Renderer: ${visualRenderer}` : "Trilha: padrão";
 }
 
 /** Painel operacional do fluxo híbrido Google Flow (Veo 3.1) + Remotion Cinema 3D. */
-export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
-  const [selectedKey, setSelectedKey] = useState(
-    () => episodes[0]?.episode_key ?? ""
+export function VeoStudioPanel({
+  episodes,
+  initialEpisodeKey,
+  onAssembled,
+}: VeoStudioPanelProps) {
+  const veoQueueEpisodes = useMemo(
+    () => episodes.filter(isVeoQueueEpisode),
+    [episodes]
   );
-  const effectiveKey = selectedKey || episodes[0]?.episode_key || "";
+
+  const [queueFilter, setQueueFilter] = useState<"veo_queue" | "all">(() => {
+    if (
+      initialEpisodeKey &&
+      !episodes.some((ep) => ep.episode_key === initialEpisodeKey && isVeoQueueEpisode(ep))
+    ) {
+      return "all";
+    }
+    return episodes.some(isVeoQueueEpisode) ? "veo_queue" : "all";
+  });
+
+  const [selectedKey, setSelectedKey] = useState(() => {
+    if (initialEpisodeKey && episodes.some((ep) => ep.episode_key === initialEpisodeKey)) {
+      return initialEpisodeKey;
+    }
+    const firstQueue = episodes.find(isVeoQueueEpisode);
+    return firstQueue?.episode_key ?? episodes[0]?.episode_key ?? "";
+  });
+
+  const effectiveFilter: "veo_queue" | "all" =
+    queueFilter === "veo_queue" && veoQueueEpisodes.length > 0 ? "veo_queue" : "all";
+  const visibleEpisodes = effectiveFilter === "veo_queue" ? veoQueueEpisodes : episodes;
+  const effectiveKey = visibleEpisodes.some((ep) => ep.episode_key === selectedKey)
+    ? selectedKey
+    : (visibleEpisodes[0]?.episode_key ?? episodes[0]?.episode_key ?? "");
+
   const [episodeDetail, setEpisodeDetail] = useState<EpisodeDetail | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string>("");
+  const loadingDetail = Boolean(effectiveKey) && loadedKey !== effectiveKey;
   const [generatingShots, setGeneratingShots] = useState(false);
+  const [switchingTrack, setSwitchingTrack] = useState(false);
   const [copiedShot, setCopiedShot] = useState<number | null>(null);
 
-  const [clips, setClips] = useState<File[]>([]);
-  const [bgmMood, setBgmMood] = useState("studio_groove");
-  const [partNumber, setPartNumber] = useState("");
-  const [includeBgm, setIncludeBgm] = useState(true);
-  const [showHeadlineCard, setShowHeadlineCard] = useState(true);
-  const [showSubtitles, setShowSubtitles] = useState(true);
-  const [autoTrimSilence, setAutoTrimSilence] = useState(true);
-  const [submitForApproval, setSubmitForApproval] = useState(true);
+  const [slotsSummary, setSlotsSummary] = useState<VeoSlotsSummary | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<number | null>(null);
+  const [batchUploading, setBatchUploading] = useState(false);
+  const [previewSlotIndex, setPreviewSlotIndex] = useState<number | null>(null);
+  const [slotTimestamp, setSlotTimestamp] = useState<number>(() => Date.now());
+  const [brokenSheets, setBrokenSheets] = useState<Record<string, boolean>>({});
 
+  const [options, setOptions] = useState<VeoAssemblyOptions>(DEFAULT_OPTIONS);
   const [assembling, setAssembling] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [jobStatus, setJobStatus] = useState<VeoJobStatusResponse | null>(null);
@@ -102,13 +137,19 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
       return;
     }
     let active = true;
-    Promise.all([getEpisodeDetail(effectiveKey), getVeoJobStatus(effectiveKey)])
-      .then(([detail, currentJob]) => {
+    Promise.all([
+      getEpisodeDetail(effectiveKey),
+      getVeoJobStatus(effectiveKey),
+      getVeoSlots(effectiveKey),
+    ])
+      .then(([detail, currentJob, currentSlots]) => {
         if (!active) {
           return;
         }
         setEpisodeDetail(detail);
         setJobStatus(currentJob);
+        setSlotsSummary(currentSlots);
+        setSlotTimestamp(Date.now());
         setError(null);
         setAssembleResult(currentJob.status === "DONE" ? currentJob.result : null);
         if (currentJob.status === "DONE" && currentJob.result) {
@@ -116,16 +157,13 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
         } else if (currentJob.status === "FAILED" && currentJob.error) {
           setError(currentJob.error);
         }
-        if (detail.bgm_mood) {
-          setBgmMood(detail.bgm_mood);
-        } else if (detail.script_json?.bgm_mood) {
-          setBgmMood(detail.script_json.bgm_mood);
-        }
-        if (detail.script_json?.part_number) {
-          setPartNumber(String(detail.script_json.part_number));
-        } else {
-          setPartNumber("");
-        }
+        setOptions((prev) => ({
+          ...prev,
+          bgmMood: detail.bgm_mood ?? detail.script_json?.bgm_mood ?? prev.bgmMood,
+          partNumber: detail.script_json?.part_number
+            ? String(detail.script_json.part_number)
+            : "",
+        }));
       })
       .catch((err) => {
         if (active) {
@@ -134,7 +172,7 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
       })
       .finally(() => {
         if (active) {
-          setLoadingDetail(false);
+          setLoadedKey(effectiveKey);
         }
       });
     return () => {
@@ -184,12 +222,23 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
 
   const activeDetail =
     episodeDetail?.episode_key === effectiveKey ? episodeDetail : null;
+  const activeSlots =
+    slotsSummary?.episode_key === effectiveKey ? slotsSummary : null;
+  const slotsByIndex = useMemo(() => {
+    const map = new Map<number, VeoSlotItem>();
+    for (const slot of activeSlots?.slots ?? []) {
+      map.set(slot.shot_index, slot);
+    }
+    return map;
+  }, [activeSlots]);
+
   const shots = activeDetail?.script_json?.veo_shots ?? [];
   const locationPrompt = activeDetail?.script_json?.veo_location_prompt ?? null;
   const totalEstimatedSeconds = shots.reduce(
     (sum, shot) => sum + shot.duration_seconds,
     0
   );
+  const expectedShots = activeSlots?.expected_shots || shots.length;
   const locale = activeDetail?.locale ?? "pt-BR";
   const activePreviewUrl = assembleResult
     ? `${assembleResult.preview_url}?t=${previewTimestamp}`
@@ -197,10 +246,18 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
       ? `/veo/episode/${activeDetail.episode_key}/preview`
       : null;
 
+  function handleOptionChange<K extends keyof VeoAssemblyOptions>(
+    key: K,
+    value: VeoAssemblyOptions[K]
+  ): void {
+    setOptions((prev) => ({ ...prev, [key]: value }));
+  }
+
   function handleEpisodeChange(nextKey: string): void {
     setSelectedKey(nextKey);
-    setLoadingDetail(Boolean(nextKey));
     setJobStatus(null);
+    setSlotsSummary(null);
+    setPreviewSlotIndex(null);
     setError(null);
     setAssembleResult(null);
   }
@@ -214,12 +271,33 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
     try {
       const updated = await generateEpisodeVeoShots(effectiveKey);
       setEpisodeDetail(updated);
+      const refreshedSlots = await getVeoSlots(effectiveKey);
+      setSlotsSummary(refreshedSlots);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Falha ao compilar prompts Veo 3."
       );
     } finally {
       setGeneratingShots(false);
+    }
+  }
+
+  async function handleSwitchTrack(targetTrack: ProductionTrack): Promise<void> {
+    if (!effectiveKey) {
+      return;
+    }
+    setSwitchingTrack(true);
+    setError(null);
+    try {
+      const updated = await setEpisodeProductionTrack(effectiveKey, targetTrack);
+      setEpisodeDetail(updated);
+      await onAssembled();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao alternar a trilha do episódio."
+      );
+    } finally {
+      setSwitchingTrack(false);
     }
   }
 
@@ -235,30 +313,92 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
     }
   }
 
-  function handleClipUpload(event: ChangeEvent<HTMLInputElement>): void {
-    const selected = Array.from(event.target.files ?? []);
-    if (selected.length > 0) {
-      setClips((prev) => [...prev, ...selected]);
-    }
+  async function handleSingleSlotUpload(
+    shotIndex: number,
+    event: ChangeEvent<HTMLInputElement>
+  ): Promise<void> {
+    const file = event.target.files?.[0];
     event.target.value = "";
+    if (!file || !effectiveKey) {
+      return;
+    }
+    setUploadingSlot(shotIndex);
+    setError(null);
+    try {
+      const updated = await uploadVeoSlot(effectiveKey, shotIndex, file);
+      setSlotsSummary(updated);
+      setSlotTimestamp(Date.now());
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : `Falha ao enviar Shot ${shotIndex + 1}.`
+      );
+    } finally {
+      setUploadingSlot(null);
+    }
   }
 
-  function moveClip(index: number, delta: -1 | 1): void {
-    setClips((prev) => {
-      const target = index + delta;
-      if (target < 0 || target >= prev.length) {
-        return prev;
+  async function handleBatchSlotUpload(
+    event: ChangeEvent<HTMLInputElement>
+  ): Promise<void> {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (files.length === 0 || !effectiveKey) {
+      return;
+    }
+    setBatchUploading(true);
+    setError(null);
+    try {
+      const occupied = new Set((activeSlots?.slots ?? []).map((item) => item.shot_index));
+      const targetIndices: number[] = [];
+      for (let idx = 0; idx < expectedShots && targetIndices.length < files.length; idx += 1) {
+        if (!occupied.has(idx)) {
+          targetIndices.push(idx);
+        }
       }
-      const next = [...prev];
-      const temp = next[index];
-      next[index] = next[target];
-      next[target] = temp;
-      return next;
-    });
+      let nextIdx = expectedShots;
+      while (targetIndices.length < files.length) {
+        if (!occupied.has(nextIdx)) {
+          targetIndices.push(nextIdx);
+        }
+        nextIdx += 1;
+      }
+
+      for (let i = 0; i < files.length; i += 1) {
+        const slotIndex = targetIndices[i];
+        setUploadingSlot(slotIndex);
+        const latestSummary = await uploadVeoSlot(effectiveKey, slotIndex, files[i]);
+        setSlotsSummary(latestSummary);
+        setSlotTimestamp(Date.now());
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha no envio em lote dos clipes."
+      );
+    } finally {
+      setUploadingSlot(null);
+      setBatchUploading(false);
+    }
   }
 
-  function removeClip(index: number): void {
-    setClips((prev) => prev.filter((_, idx) => idx !== index));
+  async function handleDeleteSlot(shotIndex: number): Promise<void> {
+    if (!effectiveKey) {
+      return;
+    }
+    setUploadingSlot(shotIndex);
+    setError(null);
+    try {
+      const updated = await deleteVeoSlot(effectiveKey, shotIndex);
+      setSlotsSummary(updated);
+      if (previewSlotIndex === shotIndex) {
+        setPreviewSlotIndex(null);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : `Falha ao remover Shot ${shotIndex + 1}.`
+      );
+    } finally {
+      setUploadingSlot(null);
+    }
   }
 
   async function handleRetryJob(): Promise<void> {
@@ -280,7 +420,7 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
   }
 
   async function handleAssemble(): Promise<void> {
-    if (!effectiveKey || clips.length === 0) {
+    if (!effectiveKey || (activeSlots?.uploaded_count ?? 0) === 0) {
       return;
     }
     setAssembling(true);
@@ -288,17 +428,14 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
     setAssembleResult(null);
 
     const formData = new FormData();
-    for (const file of clips) {
-      formData.append("clips", file);
-    }
-    formData.append("bgm_mood", bgmMood);
-    formData.append("include_bgm", String(includeBgm));
-    formData.append("show_headline_card", String(showHeadlineCard));
-    formData.append("show_subtitles", String(showSubtitles));
-    formData.append("auto_trim_silence", String(autoTrimSilence));
-    formData.append("submit_for_approval", String(submitForApproval));
-    if (partNumber === "1" || partNumber === "2") {
-      formData.append("part_number", partNumber);
+    formData.append("bgm_mood", options.bgmMood);
+    formData.append("include_bgm", String(options.includeBgm));
+    formData.append("show_headline_card", String(options.showHeadlineCard));
+    formData.append("show_subtitles", String(options.showSubtitles));
+    formData.append("auto_trim_silence", String(options.autoTrimSilence));
+    formData.append("submit_for_approval", String(options.submitForApproval));
+    if (options.partNumber === "1" || options.partNumber === "2") {
+      formData.append("part_number", options.partNumber);
     }
 
     try {
@@ -312,7 +449,7 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Falha ao enviar clipes Veo para a fila."
+        err instanceof Error ? err.message : "Falha ao enviar montagem Veo para a fila."
       );
     } finally {
       setAssembling(false);
@@ -327,8 +464,54 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
     );
   }
 
+  const nextTrack: ProductionTrack =
+    activeDetail?.visual_renderer === "veo_manual" ? "remotion_2d" : "veo_manual";
+
   return (
     <section className="panel">
+      <div className={styles.filterBar}>
+        <div className="segmented" role="group" aria-label="Filtro da fila Veo">
+          <button
+            type="button"
+            className={effectiveFilter === "veo_queue" ? "active" : ""}
+            disabled={veoQueueEpisodes.length === 0}
+            onClick={() => setQueueFilter("veo_queue")}
+          >
+            Fila Veo ({veoQueueEpisodes.length})
+          </button>
+          <button
+            type="button"
+            className={effectiveFilter === "all" ? "active" : ""}
+            onClick={() => setQueueFilter("all")}
+          >
+            Todos ({episodes.length})
+          </button>
+        </div>
+
+        {activeDetail && (
+          <div className={styles.trackControls}>
+            <span className={styles.badgeTrack}>
+              {formatTrackLabel(activeDetail.visual_renderer)}
+            </span>
+            {activeDetail.status === "SCRIPT_APPROVED" && (
+              <button
+                type="button"
+                className="btn"
+                disabled={switchingTrack}
+                onClick={() => void handleSwitchTrack(nextTrack)}
+              >
+                <ArrowLeftRight size={14} />
+                {switchingTrack
+                  ? "Trocando..."
+                  : nextTrack === "remotion_2d"
+                    ? "Mudar para 2D Auto"
+                    : "Mudar para Veo Manual"}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className={styles.toolbar}>
         <div className={styles.selectorWrap}>
           <label className={styles.fieldLabel} htmlFor="veo-episode-select">
@@ -340,9 +523,10 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
             value={effectiveKey}
             onChange={(event) => handleEpisodeChange(event.target.value)}
           >
-            {episodes.map((ep) => (
+            {visibleEpisodes.map((ep) => (
               <option key={ep.episode_key} value={ep.episode_key}>
-                [{ep.locale}] {ep.headline_card ?? ep.episode_key} ({ep.status})
+                [{ep.locale}] {ep.headline_card ?? ep.episode_key} ({ep.status}
+                {ep.visual_renderer === "veo_manual" ? " · VEO" : ""})
               </option>
             ))}
           </select>
@@ -362,333 +546,49 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
       {error && <div className="alert-error">{error}</div>}
 
       <div className={styles.workspaceGrid}>
-        <div>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Prompts Veo 3.1 (2 pessoas em ordem)</h2>
-            <div className={styles.badgeRow}>
-              {shots.length > 0 && (
-                <span
-                  className={
-                    totalEstimatedSeconds >= 60 ? styles.badgeOk : styles.badgeWarn
-                  }
-                >
-                  {shots.length} shots · ~{totalEstimatedSeconds}s{" "}
-                  {totalEstimatedSeconds >= 60 ? "TikTok 60s+ OK" : "(< 60s)"}
-                </span>
-              )}
-            </div>
-          </div>
+        <VeoPromptList
+          locale={locale}
+          locationPrompt={locationPrompt}
+          shots={shots}
+          slotsByIndex={slotsByIndex}
+          totalEstimatedSeconds={totalEstimatedSeconds}
+          loading={loadingDetail}
+          copiedShot={copiedShot}
+          uploadingSlot={uploadingSlot}
+          batchUploading={batchUploading}
+          isJobRunning={isJobRunning}
+          previewSlotIndex={previewSlotIndex}
+          slotTimestamp={slotTimestamp}
+          brokenSheets={brokenSheets}
+          onSheetError={(personaId) =>
+            setBrokenSheets((prev) => ({ ...prev, [personaId]: true }))
+          }
+          onCopyPrompt={(idx, text) => void handleCopyPrompt(idx, text)}
+          onUploadSlot={(idx, event) => void handleSingleSlotUpload(idx, event)}
+          onDeleteSlot={(idx) => void handleDeleteSlot(idx)}
+          onToggleSlotPreview={(idx) =>
+            setPreviewSlotIndex((curr) => (curr === idx ? null : idx))
+          }
+        />
 
-          {loadingDetail ? (
-            <div className="empty-state">Carregando tomadas do episódio...</div>
-          ) : shots.length === 0 ? (
-            <div className="empty-state">
-              Nenhum prompt Veo compilado ainda. Clique em{" "}
-              <strong>Gerar Prompts Veo 3</strong>.
-            </div>
-          ) : (
-            <div className={styles.shotList}>
-              {locationPrompt && (
-                <article className={styles.shotCard}>
-                  <div className={styles.shotHeader}>
-                    <div className={styles.shotMeta}>
-                      <span className={styles.shotIndex}>Passo 0</span>
-                      <span>Location Plate vazio (Ingrediente 3)</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void handleCopyPrompt(-1, locationPrompt)}
-                    >
-                      {copiedShot === -1 ? (
-                        <>
-                          <Check size={14} /> Copiado!
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={14} /> Copiar
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <pre className={styles.promptBox}>{locationPrompt}</pre>
-                </article>
-              )}
-              {shots.map((shot) => (
-                <article key={shot.shot_index} className={styles.shotCard}>
-                  <div className={styles.shotHeader}>
-                    <div className={styles.shotMeta}>
-                      <span className={styles.shotIndex}>
-                        Shot {shot.shot_index + 1}
-                      </span>
-                      <span>{formatSpeakerName(shot.speaker, locale)}</span>
-                      <span>· {shot.duration_seconds}s</span>
-                      <span>· {shot.transition_type}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() =>
-                        void handleCopyPrompt(shot.shot_index, shot.veo_prompt)
-                      }
-                    >
-                      {copiedShot === shot.shot_index ? (
-                        <>
-                          <Check size={14} /> Copiado!
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={14} /> Copiar
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <div className={styles.ingredientList}>
-                    {shot.reference_ingredients.map((ing, idx) => (
-                      <span key={`${shot.shot_index}-${ing}`} className={styles.ingredientPill}>
-                        {idx + 1}: {formatSpeakerName(ing, locale)}{" "}
-                        {idx === 0 ? "(Falante)" : "(Ouvinte)"}
-                      </span>
-                    ))}
-                  </div>
-
-                  <p className={styles.dialogueQuote}>“{shot.spoken_dialogue}”</p>
-                  <pre className={styles.promptBox}>{shot.veo_prompt}</pre>
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Montador Cinema 3D (.mp4 → final.mp4)</h2>
-          </div>
-
-          <div className={styles.uploadBar}>
-            <div>
-              <strong>Clipes do Google Flow</strong>
-              <div className="brand-sub">
-                Envie os `.mp4` na ordem das tomadas (você pode reordenar abaixo).
-              </div>
-            </div>
-            <label className="btn" style={{ cursor: "pointer" }}>
-              <Upload size={15} /> Adicionar clipes
-              <input
-                type="file"
-                accept="video/mp4,video/*"
-                multiple
-                hidden
-                onChange={handleClipUpload}
-              />
-            </label>
-          </div>
-
-          {clips.length > 0 && (
-            <div className={styles.clipList}>
-              {clips.map((file, idx) => (
-                <div key={`${file.name}-${idx}`} className={styles.clipRow}>
-                  <span className={styles.clipName}>
-                    <strong>{idx + 1}.</strong> {file.name} (
-                    {(file.size / (1024 * 1024)).toFixed(1)} MB)
-                  </span>
-                  <div className={styles.clipActions}>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      aria-label="Mover para cima"
-                      disabled={idx === 0}
-                      onClick={() => moveClip(idx, -1)}
-                    >
-                      <ArrowUp size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      aria-label="Mover para baixo"
-                      disabled={idx === clips.length - 1}
-                      onClick={() => moveClip(idx, 1)}
-                    >
-                      <ArrowDown size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      aria-label="Remover clipe"
-                      onClick={() => removeClip(idx)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className={styles.optionsRow}>
-            <div>
-              <label className={styles.fieldLabel} htmlFor="veo-bgm-select">
-                Trilha BGM (royalty-free)
-              </label>
-              <select
-                id="veo-bgm-select"
-                className={styles.control}
-                value={bgmMood}
-                onChange={(event) => setBgmMood(event.target.value)}
-              >
-                {BGM_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={styles.fieldLabel} htmlFor="veo-part-select">
-                Selo de Parte
-              </label>
-              <select
-                id="veo-part-select"
-                className={styles.control}
-                value={partNumber}
-                onChange={(event) => setPartNumber(event.target.value)}
-              >
-                <option value="">Sem selo</option>
-                <option value="1">PARTE 1</option>
-                <option value="2">PARTE 2</option>
-              </select>
-            </div>
-          </div>
-
-          <div className={styles.toggleGrid}>
-            <label className={styles.toggleItem}>
-              <input
-                type="checkbox"
-                checked={includeBgm}
-                onChange={(event) => setIncludeBgm(event.target.checked)}
-              />
-              Incluir BGM + ducking
-            </label>
-            <label className={styles.toggleItem}>
-              <input
-                type="checkbox"
-                checked={showHeadlineCard}
-                onChange={(event) => setShowHeadlineCard(event.target.checked)}
-              />
-              Exibir card da notícia
-            </label>
-            <label className={styles.toggleItem}>
-              <input
-                type="checkbox"
-                checked={showSubtitles}
-                onChange={(event) => setShowSubtitles(event.target.checked)}
-              />
-              Legendas karaokê
-            </label>
-            <label className={styles.toggleItem}>
-              <input
-                type="checkbox"
-                checked={autoTrimSilence}
-                onChange={(event) => setAutoTrimSilence(event.target.checked)}
-              />
-              Cortar silêncio final
-            </label>
-            <label className={styles.toggleItem}>
-              <input
-                type="checkbox"
-                checked={submitForApproval}
-                onChange={(event) => setSubmitForApproval(event.target.checked)}
-              />
-              Enviar para aprovação
-            </label>
-          </div>
-
-          <button
-            type="button"
-            className={`btn btn-active ${styles.submitBtn}`}
-            disabled={!effectiveKey || clips.length === 0 || assembling || isJobRunning}
-            onClick={() => void handleAssemble()}
-          >
-            <Clapperboard size={16} />
-            {assembling
-              ? "Enviando clipes..."
-              : isJobRunning
-                ? activeJobStatus === "PROCESSING"
-                  ? "Renderizando no worker..."
-                  : "Na fila do worker..."
-                : `Montar Vídeo Cinema 3D (${clips.length} clipe${clips.length === 1 ? "" : "s"})`}
-          </button>
-
-          {isJobRunning && (
-            <div className={styles.previewWrap}>
-              <div className={styles.badgeRow}>
-                <span className={styles.badgeWarn}>
-                  {activeJobStatus === "PROCESSING"
-                    ? "Processando ffmpeg + Remotion no worker..."
-                    : "Na fila do worker — renderizando Cinema 3D em background..."}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {activeJobStatus === "FAILED" && (
-            <div className={styles.previewWrap}>
-              <button
-                type="button"
-                className={`btn ${styles.submitBtn}`}
-                disabled={retrying}
-                onClick={() => void handleRetryJob()}
-              >
-                <RotateCcw size={15} />
-                {retrying
-                  ? "Reenfileirando..."
-                  : "Tentar novamente (sem reenviar clipes)"}
-              </button>
-            </div>
-          )}
-
-          {assembleResult && (
-            <div className={styles.previewWrap}>
-              <div className={styles.successBanner}>
-                Vídeo montado com sucesso ({assembleResult.clips_count} clipes ·{" "}
-                {formatSeconds(assembleResult.duration_ms)} · ASR:{" "}
-                {assembleResult.asr_provider}).
-              </div>
-              <div className={styles.badgeRow}>
-                <span
-                  className={
-                    assembleResult.tiktok_monetizable
-                      ? styles.badgeOk
-                      : styles.badgeWarn
-                  }
-                >
-                  {assembleResult.tiktok_monetizable
-                    ? "TikTok 60s+ monetizável"
-                    : "Abaixo de 60s"}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {activePreviewUrl && (
-            <div className={styles.previewWrap}>
-              <video
-                key={activePreviewUrl}
-                className={styles.previewVideo}
-                src={activePreviewUrl}
-                controls
-                playsInline
-              />
-              <div className={styles.previewMeta}>
-                <span>Preview vertical 9:16 (1080×1920 @ 30fps)</span>
-                <a className="btn" href={activePreviewUrl} download>
-                  <Download size={14} /> Baixar MP4
-                </a>
-              </div>
-            </div>
-          )}
-        </div>
+        <VeoClipAssembler
+          hasEpisode={Boolean(effectiveKey)}
+          slotsSummary={activeSlots}
+          expectedShots={expectedShots}
+          uploadingSlot={uploadingSlot}
+          batchUploading={batchUploading}
+          options={options}
+          assembling={assembling}
+          retrying={retrying}
+          activeJobStatus={activeJobStatus}
+          assembleResult={assembleResult}
+          activePreviewUrl={activePreviewUrl}
+          onBatchUpload={(event) => void handleBatchSlotUpload(event)}
+          onDeleteSlot={(idx) => void handleDeleteSlot(idx)}
+          onOptionChange={handleOptionChange}
+          onAssemble={() => void handleAssemble()}
+          onRetryJob={() => void handleRetryJob()}
+        />
       </div>
     </section>
   );

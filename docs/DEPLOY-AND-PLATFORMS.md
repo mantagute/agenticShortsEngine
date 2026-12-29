@@ -26,11 +26,12 @@ cp .env.example .env
 nano .env   # Preencha chaves (GEMINI_API_KEY, GROQ_API_KEY, TELEGRAM_*, INTERNAL_TOKEN, senhas do Postgres)
 ```
 
-### Enviar sprites 3D da sua máquina local (fora do Git)
+### Enviar sprites 3D e fichas de personagem da sua máquina local (fora do Git)
 
 ```bash
 # Rode no seu Mac, na raiz do projeto:
 rsync -avz --progress assets/sprites_3d/ usuario@IP_DA_VPS:~/agenticShortsEngine/assets/sprites_3d/
+rsync -avz --progress assets/scenes_3d/character_sheets/ usuario@IP_DA_VPS:~/agenticShortsEngine/assets/scenes_3d/character_sheets/
 ```
 
 ### Subir os 4 serviços em rede privada
@@ -167,5 +168,34 @@ A Meta exige uma **URL HTTPS pública** para puxar o `.mp4` (depois que o Reel p
 
 - **Antes do go-live:** se o token do `@BotFather` já foi colado em chats/logs de desenvolvimento, envie `/revoke` no `@BotFather`, gere um novo token e atualize apenas o `.env` da VPS.
 - **Push agendado:** o `telegram-bot` envia automaticamente roteiros (`SCRIPTED`) e vídeos (`AWAITING_APPROVAL`) **2× ao dia (`09:00` e `21:00` em `America/Sao_Paulo`)**.
+- **Roteamento no Estágio 1:** cada cartão de roteiro oferece **`🎬 Aprovar Veo`** (`production_track="veo_manual"`, pausa fora do worker 2D) e **`⚡ Aprovar 2D`** (`production_track="remotion_2d"`, segue automático). O padrão quando omitido via API é `visual.default_track` em `config/settings.yaml`.
 - **Push de publicações:** assim que um episódio conclui ou falha em alguma rede, o bot notifica automaticamente no chat com os links (sem repetir após restart graças ao `seed_notified_publications()`).
 - **Comandos sob demanda:** `/pending`, `/videos`, `/publications`, `/edit <episode_key> <idx> <texto>`, `/cancel`.
+
+---
+
+## 6. ASE Studio Web & Veo Studio (Acesso Seguro via SSH)
+
+A API e o painel `/studio` ficam vinculados apenas a `127.0.0.1:8000` na VPS (nada exposto publicamente na internet).
+
+### Abrir o Studio da VPS no navegador local
+```bash
+# 1. Obter o INTERNAL_TOKEN de produção (copia direto pro clipboard no Mac)
+ssh ase "grep '^INTERNAL_TOKEN=' ~/agenticShortsEngine/.env" | cut -d= -f2- | pbcopy
+
+# 2. Abrir túnel SSH para a porta 8000 da VPS
+ssh -N -L 8000:127.0.0.1:8000 ase
+```
+Acesse `http://127.0.0.1:8000/studio` e faça login (a sessão usa cookie `HttpOnly; SameSite=Strict` válido por 12h).
+
+### Volumes compartilhados, slots persistidos e fila assíncrona Veo
+- Tanto `ase-api` quanto `ase-pipeline-worker` montam `./storage:/app/storage` e `./assets:/app/assets:ro` no [docker-compose.yaml](../docker-compose.yaml).
+- Na aba **Veo Studio**, cada clipe `.mp4` enviado fica persistido em `storage/episodes/{key}/veo_slots/shot_XX.mp4` (medido em Python puro sem `ffmpeg` na API), permitindo fechar a aba, substituir só 1 shot com defeito e ver a duração real acumulada (`>= 60s`).
+- Ao clicar em **Montar Vídeo Cinema 3D**, o container leve `ase-api` enfileira o manifest em `storage/veo_jobs/{key}.json` apontando para os slots (ou `veo_uploads/{job_id}/` no modo multipart legado) e responde `202 Accepted`.
+- O container `ase-pipeline-worker` (que contém `ffmpeg`, Node 22, Remotion e Chromium) consome a fila em background, gera `final.mp4` (`1080×1920 @ 30fps`, `-14 LUFS`, timeout `900s`), preserva `veo_slots/` para remontagens e move o episódio para `AWAITING_APPROVAL`.
+- Se um job falhar, os clipes enviados são mantidos em disco e o botão **Tentar novamente** (`POST /veo/episode/{key}/retry`) reenfileira sem re-upload.
+
+### Acompanhar logs da montagem Veo
+```bash
+ssh ase "docker logs -f ase-pipeline-worker --tail 30"
+```

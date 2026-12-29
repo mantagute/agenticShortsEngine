@@ -119,3 +119,31 @@ def update_veo_job(
     manifest["error"] = error
     _write_json_atomic(_job_file_path(episode_key, storage_root), manifest)
     return manifest
+
+
+def requeue_failed_veo_job(
+    episode_key: str,
+    storage_root: Path = Path("storage"),
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Reenfileira job `FAILED` se os clipes continuarem salvos em disco.
+
+    Retorna `(manifest, None)` em caso de sucesso ou `(None, reason_code)` onde
+    `reason_code` é `"not_found"`, `"not_failed"` ou `"clips_missing"`.
+    """
+    manifest = read_veo_job(episode_key, storage_root=storage_root)
+    if manifest is None:
+        return None, "not_found"
+    if manifest.get("status") != "FAILED":
+        return None, "not_failed"
+
+    clip_paths = [Path(str(path_str)) for path_str in manifest.get("clip_paths", [])]
+    if not clip_paths or any(not clip_path.is_file() for clip_path in clip_paths):
+        return None, "clips_missing"
+
+    updated = update_veo_job(
+        episode_key,
+        status="QUEUED",
+        error=None,
+        storage_root=storage_root,
+    )
+    return updated or manifest, None
