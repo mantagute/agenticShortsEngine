@@ -13,7 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 SpeakerId = Literal["intelectual", "ira", "caotico"]
 EmotionId = Literal["neutro", "falando", "indignado", "desprezo", "chocado"]
 SfxId = Literal["vine_boom", "sigh", "record_scratch", "coffee_sip"]
+NarrativeMode = Literal["parallel_worlds", "shared_location"]
+VeoTransitionType = Literal["jump_cut", "extend_scene", "reverse_angle"]
 
+MIN_VEO_TOTAL_SECONDS = 60
 REQUIRED_SPEAKERS = {"intelectual", "ira", "caotico"}
 MIN_TOTAL_WORDS = 120
 MAX_TOTAL_WORDS = 160
@@ -99,8 +102,27 @@ class ReactionCutawaySchema(BaseModel):
     emotion: EmotionId
     duration_ms: int = Field(..., ge=400, le=1200)
 
+
+class VeoShotSchema(BaseModel):
+    """Tomada cinematográfica 9:16 pronta para colar no Gemini / Google Flow (Veo 3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    shot_index: int = Field(..., ge=0)
+    turn_index: int = Field(..., ge=0)
+    speaker: SpeakerId
+    duration_seconds: int = Field(default=8, ge=5, le=12)
+    aspect_ratio: Literal["9:16"] = "9:16"
+    transition_type: VeoTransitionType = "jump_cut"
+    reference_ingredients: list[SpeakerId] = Field(..., min_length=1, max_length=3)
+    scene_setting: str = Field(..., min_length=6, max_length=280)
+    physical_action: str = Field(..., min_length=6, max_length=280)
+    spoken_dialogue: str = Field(..., min_length=3, max_length=240)
+    veo_prompt: str = Field(..., min_length=40, max_length=2000)
+
+
 class ScriptTurnSchema(BaseModel):
-    """Um turno de fala individual com metadados de direção de áudio e câmera."""
+    """Um turno de fala individual com metadados de direção de áudio, cena e câmera."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -113,6 +135,8 @@ class ScriptTurnSchema(BaseModel):
     camera_shot: Literal["closeup", "medium", "split"] = "closeup"
     reaction_cutaway: ReactionCutawaySchema | None = None
     sfx: SfxId | None = None
+    scene_setting: str | None = Field(default=None, min_length=6, max_length=280)
+    physical_action: str | None = Field(default=None, min_length=6, max_length=280)
 
     @property
     def word_count(self) -> int:
@@ -131,11 +155,21 @@ class EpisodeScriptSchema(BaseModel):
     turns: list[ScriptTurnSchema] = Field(..., min_length=6, max_length=10)
     catchphrases_used: list[str] = Field(default_factory=list, max_length=6)
     callback_ref: str | None = Field(default=None, max_length=160)
+    narrative_mode: NarrativeMode | None = Field(default=None)
+    part_number: Literal[1, 2] = Field(default=1)
+    cliffhanger_hook: str | None = Field(default=None, min_length=6, max_length=240)
+    loop_bridge: str | None = Field(default=None, min_length=6, max_length=240)
+    veo_shots: list[VeoShotSchema] = Field(default_factory=list, max_length=12)
 
     @property
     def total_words(self) -> int:
         """Retorna a soma total de palavras de todos os turnos do episódio."""
         return sum(turn.word_count for turn in self.turns)
+
+    @property
+    def estimated_veo_duration_seconds(self) -> int:
+        """Soma a duração estimada (em segundos) de todas as tomadas Veo."""
+        return sum(shot.duration_seconds for shot in self.veo_shots)
 
     @model_validator(mode="after")
     def validate_pacing_and_cast(self) -> "EpisodeScriptSchema":
@@ -327,3 +361,34 @@ class EpisodeScriptSchema(BaseModel):
             ]
 
         return []
+
+    def find_veo_shot_violations(
+        self,
+        min_total_seconds: int = MIN_VEO_TOTAL_SECONDS,
+    ) -> list[str]:
+        """Valida sequência, trava de 60s+ (TikTok) e ausência de música nos prompts Veo."""
+        if not self.veo_shots:
+            return ["No veo_shots compiled yet."]
+
+        violations: list[str] = []
+        for expected_idx, shot in enumerate(self.veo_shots):
+            if shot.shot_index != expected_idx:
+                violations.append(
+                    f"Veo shot at position {expected_idx} has shot_index={shot.shot_index}."
+                )
+            prompt_lower = shot.veo_prompt.lower()
+            if "9:16" not in prompt_lower:
+                violations.append(f"Veo shot {shot.shot_index} prompt is missing '9:16' format.")
+            if "no background music" not in prompt_lower:
+                violations.append(
+                    f"Veo shot {shot.shot_index} prompt is missing 'no background music' lock."
+                )
+
+        total_seconds = self.estimated_veo_duration_seconds
+        if total_seconds < min_total_seconds:
+            violations.append(
+                f"Total Veo duration is {total_seconds}s; minimum is {min_total_seconds}s "
+                "for TikTok Creator Rewards monetization."
+            )
+
+        return violations

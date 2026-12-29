@@ -6,6 +6,9 @@ from fastapi import Query, status
 from fastapi.responses import JSONResponse
 
 from src.controllers.episode_controller import EpisodeController
+from src.controllers.llm_factory import build_llm_provider_chain
+from src.controllers.writers_room import WritersRoomController
+from src.database import request_context_var
 from src.schemas.episode_schema import (
     PatchEpisodeSchema,
     PatchEpisodeTurnSchema,
@@ -92,5 +95,16 @@ class EpisodeResource:
         turn_response = controller.update_turn(episode_key, turn_index, payload)
         return JSONResponse(
             content=turn_response,
+            status_code=status.HTTP_200_OK,
+        )
+
+    def on_post_veo_shots(self, episode_key: str) -> JSONResponse:
+        """Processa `POST /episode/{episode_key}/veo-shots` e compila prompts Veo 3."""
+        context = request_context_var.get()
+        llm_chain = build_llm_provider_chain(context)
+        controller = WritersRoomController(llm_chain=llm_chain)
+        episode_response = controller.generate_veo_shots_for_episode(episode_key)
+        return JSONResponse(
+            content=episode_response,
             status_code=status.HTTP_200_OK,
         )

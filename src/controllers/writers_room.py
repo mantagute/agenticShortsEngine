@@ -13,7 +13,13 @@ from src.controllers.base_controller import BaseController
 from src.controllers.provider_chain import LLMProviderChain
 from src.controllers.retention_analyzer import AnalyticsController
 from src.dtos.episode_dto import EpisodeDTO
-from src.errors import EpisodeNotFound, InvalidEpisodeTransition, ScriptBudgetViolated
+from src.engines.veo_prompt_compiler import compile_veo_shots
+from src.errors import (
+    EpisodeNotFound,
+    InvalidEpisodeTransition,
+    ProviderCallError,
+    ScriptBudgetViolated,
+)
 from src.models.episode import Episode
 from src.models.episode_status import EpisodeStatus
 from src.ports import LLMResponse
@@ -27,7 +33,7 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v4.5"
+PROMPT_VERSION = "writers_room_v5.0"
 MAX_VALIDATION_RETRIES = 3
 MAX_HEADLINE_CARD_CHARS = 76
 PT_BR_FORBIDDEN_CALQUES: tuple[str, ...] = (
@@ -134,6 +140,8 @@ class WritersRoomController(BaseController):
             locale_config=locale_config,
         )
 
+        validated_script.veo_shots = compile_veo_shots(validated_script, episode.locale)
+
         episode.headline_card = validated_script.headline_card
         episode.bgm_mood = validated_script.bgm_mood
         episode.script_json = validated_script.model_dump()
@@ -161,6 +169,100 @@ class WritersRoomController(BaseController):
         episode_response = EpisodeDTO.obj_to_dict(episode)
         self.session.commit()
         return episode_response
+
+    def generate_veo_shots_for_episode(self, episode_key: str) -> dict[str, Any]:
+        """Enriquece um episódio já roteirizado com direções vivas e prompts Veo 3 (60s+)."""
+        episode = self.episode_repository.get_by_key(episode_key)
+        if episode is None:
+            raise EpisodeNotFound(
+                description=f"Episode '{episode_key}' was not found.",
+                translation=f"O episódio '{episode_key}' não foi encontrado.",
+            )
+        if episode.script_json is None:
+            raise InvalidEpisodeTransition(
+                description=f"Episode '{episode_key}' has no script_json to compile Veo shots.",
+                translation=f"O episódio '{episode_key}' não possui roteiro salvo.",
+            )
+
+        script = EpisodeScriptSchema.model_validate(episode.script_json)
+        needs_scene_enrichment = any(
+            not turn.scene_setting or not turn.physical_action for turn in script.turns
+        )
+        if needs_scene_enrichment:
+            try:
+                enrichment = self._enrich_veo_directions(episode, script)
+                if enrichment.get("narrative_mode") in {"parallel_worlds", "shared_location"}:
+                    script.narrative_mode = enrichment["narrative_mode"]
+                if enrichment.get("cliffhanger_hook"):
+                    script.cliffhanger_hook = str(enrichment["cliffhanger_hook"])[:240]
+                if enrichment.get("loop_bridge"):
+                    script.loop_bridge = str(enrichment["loop_bridge"])[:240]
+                turns_meta = enrichment.get("turns") or []
+                meta_by_index = {
+                    int(item["index"]): item
+                    for item in turns_meta
+                    if isinstance(item, dict) and "index" in item
+                }
+                for turn in script.turns:
+                    meta = meta_by_index.get(turn.index)
+                    if not meta:
+                        continue
+                    if not turn.scene_setting and meta.get("scene_setting"):
+                        turn.scene_setting = str(meta["scene_setting"])[:280]
+                    if not turn.physical_action and meta.get("physical_action"):
+                        turn.physical_action = str(meta["physical_action"])[:280]
+            except (ProviderCallError, json.JSONDecodeError, KeyError, ValueError) as exc:
+                self.logger.warning(
+                    "Veo direction enrichment degraded to bible defaults for '%s': %s",
+                    episode_key,
+                    exc,
+                )
+
+        script.veo_shots = compile_veo_shots(script, episode.locale)
+        episode.script_json = script.model_dump()
+        self.session.commit()
+        return EpisodeDTO.obj_to_dict(episode)
+
+    def _enrich_veo_directions(
+        self,
+        episode: Episode,
+        script: EpisodeScriptSchema,
+    ) -> dict[str, Any]:
+        """Pede ao LLM cenários físicos e ações vivas para um roteiro já existente."""
+        system_prompt = (
+            "You are the 3D Cinematography Director for a Pixar-style satirical economic "
+            "debate series. Given an existing script, enrich each turn with concrete, "
+            "lived-in real-world visual storytelling (NEVER a static podcast desk!). "
+            "Choose narrative_mode='parallel_worlds' (e.g. intelectual pitching a client "
+            "in a glass office/cafe, ira at a street protest or crowded market, caotico at "
+            "a construction site or bus stop) OR 'shared_location' (all 3 colliding in one "
+            "vivid place tied to the story). Every scene_setting and physical_action MUST "
+            "feature a tangible physical prop in the character's hand/foreground that "
+            "visually shows the topic, keep the top frame uncluttered (no giant floating "
+            "overhead signs, no floating price tags or floating text labels), and NEVER "
+            "include staring crowds, background people reacting, "
+            "or vocal reaction words ('gasp', 'cheer', 'crowd shouts'). "
+            "Return strict JSON with keys: narrative_mode, "
+            "cliffhanger_hook (short teaser for Part 2), loop_bridge (short phrase showing "
+            "how the last beat loops into Turn 0), and turns (list of {index, "
+            "scene_setting, physical_action} in concise English for Veo 3)."
+        )
+        payload = {
+            "locale": episode.locale,
+            "headline_card": script.headline_card,
+            "turns": [
+                {"index": t.index, "speaker": t.speaker, "emotion": t.emotion, "text": t.text}
+                for t in script.turns
+            ],
+        }
+        response = self.llm_chain.generate_json(
+            system_prompt=system_prompt,
+            user_prompt=json.dumps(payload, ensure_ascii=False),
+            temperature=0.5,
+            episode_id=episode.id,
+        )
+        episode.total_cost_micros += response.cost_micros
+        return json.loads(response.content)
 
     def _build_shared_context(self, episode: Episode, locale_config: LocaleConfig) -> str:
         """Monta o pacote de Context Engineering (fatos + elenco + não repetir)."""
@@ -245,9 +347,17 @@ class WritersRoomController(BaseController):
             "directly pays off an earlier claim from the same thread — strongly preferring "
             "`caotico` pitching a ridiculous loophole/callback or `intelectual` accidentally "
             "exposing their own hypocrisy. NEVER a serious or preachy moral speech from `ira`.\n"
+            "6. serialized_novela_direction: design a 60s+ grounded economic mini-drama "
+            "(NOT generic AI slop). Pick narrative_mode='parallel_worlds' (intelectual "
+            "pitching a client in a glass office/cafe, ira in a street protest or crowded "
+            "market, caotico on a construction site/bus stop colliding at the climax) OR "
+            "'shared_location' (all 3 meeting inside one vivid real-world spot tied to "
+            "the news). Also plan cliffhanger_hook (setup for Part 2) and loop_bridge (how "
+            "the final beat flows seamlessly back into Turn 0 for infinite replay loop).\n"
             "Return JSON with keys: headline_card (punchy, <= 72 chars, 100% natural in the "
-            "target language with zero English calques), bgm_mood, single_thread_premise, "
-            "play_it_straight_angle, relay_chain, mid_tease_hook, callback_blackout."
+            "target language with zero English calques), bgm_mood, narrative_mode, "
+            "cliffhanger_hook, loop_bridge, single_thread_premise, play_it_straight_angle, "
+            "relay_chain, mid_tease_hook, callback_blackout."
         )
         return self.llm_chain.generate_json(
             system_prompt=system_prompt,
@@ -316,8 +426,17 @@ class WritersRoomController(BaseController):
             "Portuguese in BOTH `headline_card` AND every turn — never literal English calques "
             "like 'vegetais festivos', 'legumes festivos', 'não-natalino', or 'amor de marca'.\n"
             "12. Keep headline_card punchy and <= 72 characters. Keep the JSON speaker field "
-            "strictly 'intelectual', 'ira', or 'caotico'. Aim for tight Shorts pacing: "
-            "14-17 words per turn (~125-140 total words across 8-9 snappy turns). Return JSON.\n\n"
+            "strictly 'intelectual', 'ira', or 'caotico'. Aim for 8-9 snappy turns (~125-145 "
+            "total words, 14-17 words per turn) so 8s Veo clips cross 60s+ for TikTok "
+            "monetization. Also include top-level `narrative_mode` ('parallel_worlds' or "
+            "'shared_location'), `part_number` (1), `cliffhanger_hook`, `loop_bridge`, and "
+            "on EVERY turn include concise English `scene_setting` + `physical_action` "
+            "showing the characters LIVING the news (never a static podcast desk!) using a "
+            "tangible prop in hand/foreground, clean top headroom (no floating overhead "
+            "signs, no floating price tags or floating text labels), and NEVER staring "
+            "crowds, background people reacting, or words like "
+            "'gasp'/'cheer'/'crowd shouts'. "
+            "Return JSON.\n\n"
             "GOLD_RHYTHM_EXAMPLE (copy ONLY the conversational relay, continuity, and spoken "
             "rhythm — NEVER reuse its topic or jokes):\n"
             f"{gold_example}"
@@ -411,6 +530,15 @@ class WritersRoomController(BaseController):
             "NOT a dry newspaper headline). Set `engagement_cta` to 1 short provocative question "
             f"100% in {locale_config.language_name} (ZERO words from any other language) to "
             f"spark comments (e.g. {cta_example}).\n"
+            "13. Grounded 3D Cinema & Loop Direction: preserve `narrative_mode` "
+            "('parallel_worlds' or 'shared_location'), `part_number` (1 or 2), "
+            "`cliffhanger_hook` (Part 2 teaser), `loop_bridge` (how the finale loops back "
+            "into Turn 0), and concise English `scene_setting` + `physical_action` on every "
+            "turn (lived-in real environments tied to the news, NEVER a static podcast desk, "
+            "always with a tangible prop in hand/foreground, clean uncluttered top frame "
+            "(no floating price tags or floating text labels), "
+            "and ZERO staring crowds, background people reacting, or 'gasp'/'cheer' cues). "
+            "Leave `veo_shots` as [] (it is compiled deterministically after validation).\n"
             f"JSON_SCHEMA:\n{json_schema}"
         )
 
