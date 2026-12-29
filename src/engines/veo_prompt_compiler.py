@@ -18,6 +18,19 @@ from src.schemas.script_schema import (
 
 ALL_CAST: tuple[SpeakerId, ...] = ("intelectual", "ira", "caotico")
 
+DEFAULT_SHARED_LOCATIONS: dict[str, str] = {
+    "pt-BR": (
+        "Everyday Brazilian neighborhood supermarket beverage aisle under bright fluorescent "
+        "lights, metal shopping cart and stocked shelves softly blurred behind, authentic local "
+        "details, clean top headroom"
+    ),
+    "en-US": (
+        "Everyday American neighborhood grocery store aisle under bright overhead lights, "
+        "metal shopping cart and stocked shelves softly blurred behind, authentic local "
+        "details, clean top headroom"
+    ),
+}
+
 
 @dataclass(frozen=True)
 class VeoCharacterProfile:
@@ -171,13 +184,17 @@ def _resolve_locale_bible(locale: str) -> tuple[str, dict[SpeakerId, VeoCharacte
 
 def _detect_reference_ingredients(
     speaker: SpeakerId,
+    listener: SpeakerId | None,
     scene_setting: str,
     narrative_mode: str,
     bible: dict[SpeakerId, VeoCharacterProfile],
 ) -> list[SpeakerId]:
-    """Determina quais personagens precisam ser anexados como `Ingredients` no Flow."""
+    """Retorna até 2 personagens em ordem de prioridade `[falante, ouvinte]`."""
     if narrative_mode == "shared_location":
-        return list(ALL_CAST)
+        if listener is not None and listener != speaker:
+            return [speaker, listener]
+        fallback_peer = next(peer for peer in ALL_CAST if peer != speaker)
+        return [speaker, fallback_peer]
 
     ingredients: list[SpeakerId] = [speaker]
     setting_lower = scene_setting.lower()
@@ -187,16 +204,36 @@ def _detect_reference_ingredients(
         peer_name = bible[peer_id].display_name.lower()
         if peer_name in setting_lower or peer_id in setting_lower:
             ingredients.append(peer_id)
+            break
     return ingredients
+
+
+def _pick_listener(script: EpisodeScriptSchema, turn_idx: int) -> SpeakerId | None:
+    """Seleciona o parceiro de cena (próximo falante ou anterior) para o two-shot."""
+    speaker = script.turns[turn_idx].speaker
+    if turn_idx + 1 < len(script.turns):
+        next_speaker = script.turns[turn_idx + 1].speaker
+        if next_speaker != speaker:
+            return next_speaker
+    if turn_idx - 1 >= 0:
+        prev_speaker = script.turns[turn_idx - 1].speaker
+        if prev_speaker != speaker:
+            return prev_speaker
+    return None
 
 
 def compile_veo_shots(
     script: EpisodeScriptSchema,
     locale: str = "pt-BR",
 ) -> list[VeoShotSchema]:
-    """Compila todas as falas de `script` em tomadas `9:16` prontas para Veo 3 / Flow."""
+    """Compila falas em prompts `9:16` enxutos (fórmula oficial Veo 3.1, <= 2 pessoas)."""
     language_label, bible = _resolve_locale_bible(locale)
-    narrative_mode = script.narrative_mode or "parallel_worlds"
+    locale_key = "pt-BR" if locale.lower().startswith("pt") else "en-US"
+    narrative_mode = script.narrative_mode or "shared_location"
+    shared_anchor_setting = next(
+        (turn.scene_setting.strip() for turn in script.turns if turn.scene_setting),
+        DEFAULT_SHARED_LOCATIONS[locale_key],
+    )
     turn_count = max(1, len(script.turns))
     # Garante >= 64s no total (acima da trava de monetização de 60s do TikTok).
     base_duration_s = min(11, max(8, math.ceil(64 / turn_count)))
@@ -205,12 +242,11 @@ def compile_veo_shots(
     compiled: list[VeoShotSchema] = []
     for idx, turn in enumerate(script.turns):
         profile = bible[turn.speaker]
-        scene_setting = (turn.scene_setting or profile.default_setting).strip()
+        if narrative_mode == "shared_location":
+            scene_setting = (turn.scene_setting or shared_anchor_setting).strip()
+        else:
+            scene_setting = (turn.scene_setting or profile.default_setting).strip()
         physical_action = (turn.physical_action or profile.default_action).strip()
-        camera_direction = EMOTION_CAMERA_DIRECTION.get(
-            turn.emotion,
-            EMOTION_CAMERA_DIRECTION["falando"],
-        )
 
         if idx == 0:
             transition_type: VeoTransitionType = "jump_cut"
@@ -219,61 +255,59 @@ def compile_veo_shots(
         else:
             transition_type = "jump_cut"
 
+        listener_candidate = _pick_listener(script, idx)
         ingredients = _detect_reference_ingredients(
             speaker=turn.speaker,
+            listener=listener_candidate,
             scene_setting=scene_setting,
             narrative_mode=narrative_mode,
             bible=bible,
         )
 
-        peer_notes = ""
-        if len(ingredients) > 1:
-            others = ", ".join(
-                bible[pid].display_name for pid in ingredients if pid != turn.speaker
+        has_listener = len(ingredients) > 1
+        framing = (
+            "Static tripod 9:16 Pixar-style 3D waist-up medium two-shot, shallow depth of field."
+            if has_listener
+            else "Static tripod 9:16 Pixar-style 3D waist-up medium close-up, shallow depth of "
+            "field."
+        )
+        blocking = (
+            f"On the left, {profile.display_name} ({profile.visual_traits}) {physical_action}."
+        )
+        if has_listener:
+            listener = bible[ingredients[1]]
+            blocking += (
+                f" On the right, {listener.display_name} ({listener.visual_traits}) "
+                "stands still with arms crossed, reacting only with eyes and eyebrows, "
+                "mouth closed."
             )
-            peer_notes = (
-                f" Keep {others} naturally visible or softly blurred nearby in the same "
-                "location for sitcom continuity."
-            )
+
+        context = (
+            f"Inside {scene_setting} under bright recessed lights on a plain bare ceiling."
+        )
 
         loop_note = ""
         if idx == 0 and script.loop_bridge:
             loop_note = (
-                " Opening frame launches immediately mid-action with high energy so it "
-                "connects seamlessly from the final frame's infinite loop."
+                " Opening beat launches mid-action to loop seamlessly from the ending."
             )
         elif idx == last_idx:
-            extras: list[str] = []
             if script.cliffhanger_hook:
-                extras.append(f"Cliffhanger beat for Part 2: {script.cliffhanger_hook.strip()}.")
-            if script.loop_bridge:
-                extras.append(
-                    f"End right on a sharp suspenseful breath leading into: "
-                    f"{script.loop_bridge.strip()}."
-                )
-            if extras:
-                loop_note = " " + " ".join(extras)
+                loop_note = f" Cliffhanger beat for Part 2: {script.cliffhanger_hook.strip()}."
+            elif script.loop_bridge:
+                loop_note = f" Final breath leads into: {script.loop_bridge.strip()}."
 
-        veo_prompt = (
-            f"9:16 vertical Pixar-style 3D animated short film shot ({base_duration_s}s). "
-            f"Main character ({profile.display_name}): {profile.visual_traits}. "
-            f"Setting: {scene_setting}.{peer_notes} "
-            "Clean uncluttered background with soft depth-of-field bokeh (no staring "
-            "background extras, no floating ceiling signs in the top frame, no floating "
-            "price tags, no floating labels or text callouts near props, keep top "
-            "headroom clean). "
-            f"Action: {physical_action}. Use a tangible physical prop in the character's "
-            "hand or immediate foreground to illustrate the topic clearly. "
-            f"Camera: {camera_direction}, rich cinematic lighting, shallow depth of field, "
-            "natural facial expressions and lip-sync, mouth unobstructed."
-            f"{loop_note} "
-            f'{profile.display_name} speaks ({profile.vocal_signature}) saying exactly: '
-            f'"{turn.text.strip()}" '
-            f"Audio: ONLY the main character's crisp spoken dialogue in {language_label} "
-            "with subtle realistic ambient room/street tone. NO background music, "
-            "NO crowd gasps, NO off-screen voices, no text overlays, no subtitles, "
-            "no watermarks."
+        silent_lock = " The character on the right stays silent." if has_listener else ""
+        audio_block = (
+            f"Dialogue: The character on the left ({profile.display_name}) speaks clear "
+            f'{language_label} ({profile.vocal_signature}): "{turn.text.strip()}"'
+            f"{silent_lock} "
+            "SFX: subtle realistic physical prop sound. "
+            "Ambient noise: soft natural room tone. "
+            "No background music, no subtitles, no text, no watermarks."
         )
+
+        veo_prompt = f"{framing} {blocking} {context}{loop_note} {audio_block}"
 
         compiled.append(
             VeoShotSchema(

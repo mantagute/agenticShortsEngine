@@ -121,12 +121,16 @@ def test_compile_veo_shots_pt_br_parallel_worlds_hits_60s_and_locks_audio() -> N
     assert "street protest" in shots[0].veo_prompt.lower()
     assert "faria lima" in shots[1].veo_prompt.lower()
     assert "construction site" in shots[2].veo_prompt.lower()
-    assert "no background music" in shots[0].veo_prompt.lower()
-    assert "no staring background extras" in shots[0].veo_prompt.lower()
-    assert "no crowd gasps" in shots[0].veo_prompt.lower()
+    prompt0_lower = shots[0].veo_prompt.lower()
+    assert "plain bare ceiling" in prompt0_lower
+    assert "dialogue:" in prompt0_lower
+    assert "sfx:" in prompt0_lower
+    assert "ambient noise:" in prompt0_lower
+    assert "no background music" in prompt0_lower
+    assert "no subtitles" in prompt0_lower
     assert script.turns[0].text in shots[0].veo_prompt
     assert "Cliffhanger beat for Part 2" in shots[-1].veo_prompt
-    assert "infinite loop" in shots[0].veo_prompt.lower()
+    assert "loop seamlessly" in prompt0_lower
 
 
 def test_compile_veo_shots_legacy_en_us_script_uses_bible_defaults() -> None:
@@ -186,6 +190,7 @@ def test_compile_veo_shots_legacy_en_us_script_uses_bible_defaults() -> None:
         {
             "headline_card": "Startups replace junior roles with AI agents",
             "bgm_mood": "tense_comedic",
+            "narrative_mode": "parallel_worlds",
             "turns": [
                 {
                     "index": idx,
@@ -220,3 +225,98 @@ def test_find_veo_shot_violations_flags_short_total_and_music_unlock() -> None:
     assert any("9:16" in err for err in violations)
     assert any("no background music" in err for err in violations)
     assert any("minimum is 60s" in err for err in violations)
+
+
+def test_compile_veo_shots_defaults_to_shared_location_soap_opera() -> None:
+    """Sem narrative_mode explícito, adota novela contínua em cenário único."""
+    turns_data = [
+        (
+            "ira",
+            "indignado",
+            0,
+            "Essa garrafa de água custava quatro reais semana passada e agora tá "
+            "saindo dezoito no mercado.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            140,
+            "Calma, Sol, isso é logística premium, embalagem sustentável e experiência "
+            "diferenciada pro consumidor atual.",
+        ),
+        (
+            "caotico",
+            "falando",
+            130,
+            "Experiência é o caramba, eu carrego cimento o dia inteiro e bebo essa "
+            "água gelada todo dia.",
+        ),
+        (
+            "ira",
+            "indignado",
+            150,
+            "O frete subiu um pouco, beleza, mas a margem da engarrafadora dobrou "
+            "enquanto o salário travou.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            120,
+            "Se a fila continua pagando no caixa, o mercado só descobriu o novo preço "
+            "de equilíbrio.",
+        ),
+        (
+            "caotico",
+            "chocado",
+            150,
+            "Paga porque não tem escolha, vai beber água da torneira no meio do sol "
+            "quente da obra?",
+        ),
+        (
+            "ira",
+            "indignado",
+            130,
+            "E o cupom fiscal ainda esconde quase metade do preço em imposto embutido "
+            "sem ninguém reclamar.",
+        ),
+        (
+            "caotico",
+            "falando",
+            120,
+            "Então segura a parte dois porque agora eu quero ver quem lucra mais com "
+            "essa garrafa.",
+        ),
+    ]
+    script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Água mineral dispara nos mercados brasileiros",
+            "bgm_mood": "tense_comedic",
+            "turns": [
+                {
+                    "index": idx,
+                    "speaker": spk,
+                    "emotion": emo,
+                    "tts_style": "satirico",
+                    "text": txt,
+                    "interrupt_prev_ms": intr,
+                }
+                for idx, (spk, emo, intr, txt) in enumerate(turns_data)
+            ],
+        }
+    )
+
+    shots = compile_veo_shots(script, locale="pt-BR")
+    script.veo_shots = shots
+
+    assert len(shots) == 8
+    assert script.estimated_veo_duration_seconds >= 64
+    assert script.find_veo_shot_violations() == []
+    assert shots[1].transition_type == "reverse_angle"
+    for shot in shots:
+        assert len(shot.reference_ingredients) == 2
+        assert shot.reference_ingredients[0] == script.turns[shot.turn_index].speaker
+        prompt_lower = shot.veo_prompt.lower()
+        assert "medium two-shot" in prompt_lower
+        assert "stays silent" in prompt_lower
+        assert "dialogue:" in prompt_lower
+        assert "supermarket beverage aisle" in prompt_lower
