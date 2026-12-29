@@ -454,7 +454,12 @@ def test_veo_slots_endpoints_and_assemble_from_slots(tmp_path) -> None:
         assert del_resp.status_code == 200
         assert del_resp.json()["uploaded_count"] == 0
 
-    invalid_sheet = client.get("/veo/character-sheets/unknown", headers=_auth_headers())
-    assert invalid_sheet.status_code == 404
-    valid_sheet = client.get("/veo/character-sheets/intelectual", headers=_auth_headers())
-    assert valid_sheet.status_code == 200
+    sheets_dir = tmp_path / "assets" / "scenes_3d" / "character_sheets"
+    sheets_dir.mkdir(parents=True)
+    (sheets_dir / "enzo.jpeg").write_bytes(b"fake-enzo-jpeg")
+    with patch.object(veo_resource_module, "DEFAULT_ASSETS_ROOT", tmp_path / "assets"):
+        invalid_sheet = client.get("/veo/character-sheets/unknown", headers=_auth_headers())
+        assert invalid_sheet.status_code == 404
+        valid_sheet = client.get("/veo/character-sheets/intelectual", headers=_auth_headers())
+        assert valid_sheet.status_code == 200
+        assert valid_sheet.content == b"fake-enzo-jpeg"
