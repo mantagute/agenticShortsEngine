@@ -9,7 +9,6 @@ from uuid import uuid4
 from fastapi import File, Form, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 
-from src.controllers.veo_controller import VeoController
 from src.database import get_current_context
 from src.engines.veo_job_queue import enqueue_veo_job, read_veo_job
 from src.errors import EpisodeNotFound, InvalidEpisodeTransition
@@ -84,6 +83,8 @@ class VeoResource:
         }
 
         if sync:
+            from src.controllers.veo_controller import VeoController
+
             try:
                 controller = VeoController(storage_root=DEFAULT_STORAGE_ROOT)
                 result = controller.assemble_episode_clips(
