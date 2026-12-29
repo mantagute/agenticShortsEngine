@@ -9,9 +9,11 @@
 import type {
   AnalyticsOverview,
   EpisodeAnalytics,
+  EpisodeDetail,
   EpisodeItem,
   ImportMetricsPayload,
   LocaleFilter,
+  VeoAssembleResponse,
 } from "../types";
 
 /** Erro tipado preservando `status`, `code` e mensagem amigável da API. */
@@ -134,5 +136,49 @@ export function importPlatformMetrics(
       body: JSON.stringify(payload),
     }
   );
+}
+
+/** Busca o detalhe completo de um episódio (`script_json` + `veo_shots`). */
+export function getEpisodeDetail(episodeKey: string): Promise<EpisodeDetail> {
+  return apiFetch<EpisodeDetail>(`/episode/${episodeKey}`);
+}
+
+/** Compila prompts Veo 3.1 para um episódio via `POST /episode/{episodeKey}/veo-shots`. */
+export function generateEpisodeVeoShots(episodeKey: string): Promise<EpisodeDetail> {
+  return apiFetch<EpisodeDetail>(`/episode/${episodeKey}/veo-shots`, {
+    method: "POST",
+  });
+}
+
+/** Envia clipes `.mp4` (multipart) para montagem Cinema 3D em `/veo/episode/{key}/assemble`. */
+export async function assembleVeoEpisode(
+  episodeKey: string,
+  formData: FormData
+): Promise<VeoAssembleResponse> {
+  // Não definir Content-Type manualmente para o navegador incluir o boundary multipart.
+  const response = await fetch(`/veo/episode/${episodeKey}/assemble`, {
+    method: "POST",
+    credentials: "same-origin",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    let message = `Request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as {
+        code?: string;
+        translation?: string;
+        description?: string;
+      };
+      code = payload.code ?? code;
+      message = payload.translation ?? payload.description ?? message;
+    } catch {
+      // Mantém a mensagem padrão caso a resposta não seja JSON.
+    }
+    throw new StudioApiError(response.status, code, message);
+  }
+
+  return (await response.json()) as VeoAssembleResponse;
 }
 

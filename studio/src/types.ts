@@ -10,7 +10,7 @@
 export type LocaleFilter = "all" | "pt-BR" | "en-US";
 
 /** Abas principais de navegação do Studio Web. */
-export type StudioTab = "overview" | "episode" | "queue" | "import";
+export type StudioTab = "overview" | "episode" | "queue" | "import" | "veo";
 
 /** Payload de entrada para `POST /analytics/import` (TikTok / manual / CSV). */
 export type ImportMetricsPayload = {
@@ -254,4 +254,74 @@ export type EpisodeItem = {
   updated_at: string;
   /** Publicações multi-plataforma associadas ao episódio. */
   publications?: EpisodePublicationItem[];
+};
+
+/** Tomada cinematográfica 9:16 gerada pelo compilador Veo 3. */
+export type VeoShotItem = {
+  /** Índice sequencial da tomada (0-based). */
+  shot_index: number;
+  /** Índice do turno correspondente no roteiro. */
+  turn_index: number;
+  /** Persona principal que fala na tomada. */
+  speaker: string;
+  /** Duração estimada do clipe em segundos. */
+  duration_seconds: number;
+  /** Proporção alvo (`9:16`). */
+  aspect_ratio: string;
+  /** Tipo de corte/transição planejado para a tomada. */
+  transition_type: string;
+  /** Ordem de prioridade dos `Ingredients` no Google Flow (`[falante, ouvinte]`). */
+  reference_ingredients: string[];
+  /** Descrição curta do cenário físico contínuo. */
+  scene_setting: string;
+  /** Ação física principal da tomada. */
+  physical_action: string;
+  /** Fala exata esperada do falante. */
+  spoken_dialogue: string;
+  /** Prompt final pronto para colar no Google Flow / Veo 3.1. */
+  veo_prompt: string;
+};
+
+/** Estrutura relevante do campo `script_json` consumida pelo Veo Studio. */
+export type EpisodeScriptData = {
+  /** Manchete curta exibida no card superior opcional. */
+  headline_card?: string;
+  /** Preset/clima musical sugerido para BGM royalty-free. */
+  bgm_mood?: string;
+  /** Modo narrativo (`shared_location` ou `parallel_worlds`). */
+  narrative_mode?: string | null;
+  /** Número da parte serializada (`1` ou `2`). */
+  part_number?: 1 | 2;
+  /** Gancho de suspense para a Parte 2. */
+  cliffhanger_hook?: string | null;
+  /** Lista de tomadas Veo 3 compiladas para o episódio. */
+  veo_shots?: VeoShotItem[];
+};
+
+/** Detalhe completo de um episódio retornado por `GET /episode/{key}` ou `/veo-shots`. */
+export type EpisodeDetail = EpisodeItem & {
+  /** Humor de trilha sonora associado ao episódio. */
+  bgm_mood: string | null;
+  /** Caminho local do MP4 renderizado (quando disponível). */
+  render_path: string | null;
+  /** Roteiro validado contendo `veo_shots` (quando gerado). */
+  script_json: EpisodeScriptData | null;
+};
+
+/** Resposta de `POST /veo/episode/{episodeKey}/assemble`. */
+export type VeoAssembleResponse = {
+  /** Episódio atualizado após montagem e transição de status. */
+  episode: EpisodeDetail;
+  /** Caminho salvo do `final.mp4` no servidor. */
+  video_path: string;
+  /** Duração total final em milissegundos. */
+  duration_ms: number;
+  /** Indica se atingiu a trava de 60s+ para monetização no TikTok. */
+  tiktok_monetizable: boolean;
+  /** Quantidade de clipes concatenados. */
+  clips_count: number;
+  /** Provedor ASR usado no alinhamento das legendas. */
+  asr_provider: string;
+  /** URL relativa de streaming/download do vídeo final. */
+  preview_url: string;
 };

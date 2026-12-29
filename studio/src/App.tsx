@@ -6,7 +6,15 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, BarChart3, Layers, LogOut, RefreshCw, Upload } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  Clapperboard,
+  Layers,
+  LogOut,
+  RefreshCw,
+  Upload,
+} from "lucide-react";
 
 import {
   checkStudioSession,
@@ -22,6 +30,7 @@ import { LoginGate } from "./components/LoginGate";
 import { OverviewPanel } from "./components/OverviewPanel";
 import { QueuePanel } from "./components/QueuePanel";
 import { RetentionXRayPanel } from "./components/RetentionXRayPanel";
+import { VeoStudioPanel } from "./components/VeoStudioPanel";
 import type {
   AnalyticsOverview,
   EpisodeAnalytics,
@@ -227,6 +236,13 @@ export default function App() {
         >
           <Upload size={15} /> Import Data
         </button>
+        <button
+          type="button"
+          className={`btn ${tab === "veo" ? "btn-active" : ""}`}
+          onClick={() => setTab("veo")}
+        >
+          <Clapperboard size={15} /> Veo Studio
+        </button>
       </nav>
 
       {error && <div className="alert-error">{error}</div>}
@@ -260,6 +276,13 @@ export default function App() {
         <ImportPanel
           episodes={episodes}
           onImported={() => loadDashboardData(locale)}
+        />
+      )}
+
+      {tab === "veo" && (
+        <VeoStudioPanel
+          episodes={episodes}
+          onAssembled={() => loadDashboardData(locale)}
         />
       )}
     </div>
