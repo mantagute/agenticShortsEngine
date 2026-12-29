@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from src.app import app
+from src.controllers.metrics_controller import compute_effective_avg_view_pct
 from src.controllers.retention_analyzer import AnalyticsController, analyze_retention_curve
 from src.database import Context, SessionLocal, request_context_var
 from src.errors import EpisodeNotFound, InvalidRequestSchema
@@ -272,6 +273,42 @@ def test_analytics_routes_registered_on_app() -> None:
     paths = {route.path for route in app.routes}
     assert "/analytics/overview" in paths
     assert "/analytics/episode/{episode_key}" in paths
+    assert "/analytics/import" in paths
+
+
+def test_compute_effective_avg_view_pct_falls_back_to_duration() -> None:
+    """Usa o valor da API quando > 0 ou calcula `avg_watch_ms / total_duration_ms`."""
+    assert compute_effective_avg_view_pct(68.4, 15000, 30000) == Decimal("68.4")
+    assert compute_effective_avg_view_pct(0.0, 15000, 30000) == Decimal("50.0")
+    assert compute_effective_avg_view_pct(0.0, 60000, 20000) == Decimal("200.0")
+    assert compute_effective_avg_view_pct(0.0, 0, 30000) == Decimal("0.00")
+
+
+def test_post_analytics_import_schema_validates_payload() -> None:
+    """Valida contrato Pydantic de importação manual/CSV (TikTok)."""
+    from pydantic import ValidationError
+
+    from src.schemas.analytics_schema import PostAnalyticsImportSchema
+
+    valid = PostAnalyticsImportSchema(
+        episode_key=str(uuid4()),
+        platform="tiktok",
+        views=420,
+        likes=38,
+        shares=5,
+        saves=9,
+        avg_watch_seconds=14.5,
+        top_comments=["Parte 2!"],
+    )
+    assert valid.platform == "tiktok"
+    assert valid.avg_view_pct is None
+
+    with pytest.raises(ValidationError):
+        PostAnalyticsImportSchema(
+            episode_key="not-a-uuid",
+            platform="tiktok",
+            views=10,
+        )
 
 
 def test_build_llm_feedback_context_extracts_hooks_dropoffs_and_comments() -> None:

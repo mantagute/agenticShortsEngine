@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, BarChart3, Layers, LogOut, RefreshCw } from "lucide-react";
+import { Activity, BarChart3, Layers, LogOut, RefreshCw, Upload } from "lucide-react";
 
 import {
   checkStudioSession,
@@ -17,6 +17,7 @@ import {
   requeueFailedEpisode,
   StudioApiError,
 } from "./api/client";
+import { ImportPanel } from "./components/ImportPanel";
 import { LoginGate } from "./components/LoginGate";
 import { OverviewPanel } from "./components/OverviewPanel";
 import { QueuePanel } from "./components/QueuePanel";
@@ -73,9 +74,18 @@ export default function App() {
   useEffect(() => {
     let active = true;
     checkStudioSession()
-      .then(() => {
+      .then(async () => {
+        if (!active) {
+          return;
+        }
+        setAuthenticated(true);
+        const [overviewData, episodeList] = await Promise.all([
+          getAnalyticsOverview("all", 30),
+          listEpisodes("all", undefined, 40),
+        ]);
         if (active) {
-          setAuthenticated(true);
+          setOverview(overviewData);
+          setEpisodes(episodeList);
         }
       })
       .catch(() => {
@@ -93,11 +103,12 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
+  function handleLocaleChange(nextLocale: LocaleFilter): void {
+    setLocale(nextLocale);
     if (authenticated) {
-      void loadDashboardData(locale);
+      void loadDashboardData(nextLocale);
     }
-  }, [authenticated, locale, loadDashboardData]);
+  }
 
   async function handleSelectEpisode(episodeKey: string): Promise<void> {
     setTab("episode");
@@ -136,7 +147,14 @@ export default function App() {
   }
 
   if (!authenticated) {
-    return <LoginGate onAuthenticated={() => setAuthenticated(true)} />;
+    return (
+      <LoginGate
+        onAuthenticated={() => {
+          setAuthenticated(true);
+          void loadDashboardData(locale);
+        }}
+      />
+    );
   }
 
   return (
@@ -157,7 +175,7 @@ export default function App() {
                 key={opt.value}
                 type="button"
                 className={locale === opt.value ? "active" : ""}
-                onClick={() => setLocale(opt.value)}
+                onClick={() => handleLocaleChange(opt.value)}
               >
                 {opt.label}
               </button>
@@ -202,6 +220,13 @@ export default function App() {
         >
           <Layers size={15} /> Production Queue
         </button>
+        <button
+          type="button"
+          className={`btn ${tab === "import" ? "btn-active" : ""}`}
+          onClick={() => setTab("import")}
+        >
+          <Upload size={15} /> Import Data
+        </button>
       </nav>
 
       {error && <div className="alert-error">{error}</div>}
@@ -228,6 +253,13 @@ export default function App() {
           loading={loading}
           onSelectEpisode={(key) => void handleSelectEpisode(key)}
           onRequeue={handleRequeue}
+        />
+      )}
+
+      {tab === "import" && (
+        <ImportPanel
+          episodes={episodes}
+          onImported={() => loadDashboardData(locale)}
         />
       )}
     </div>

@@ -10,6 +10,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -105,7 +106,13 @@ export function OverviewPanel({
                       borderRadius: 8,
                     }}
                   />
-                  <Bar dataKey="views" fill={STUDIO_COLORS.accent} radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="views" radius={[6, 6, 0, 0]}>
+                    {chartRows.map((entry) => {
+                      const key = entry.platform.toLowerCase();
+                      const color = PLATFORM_META[key]?.color ?? STUDIO_COLORS.accent;
+                      return <Cell key={entry.platform} fill={color} />;
+                    })}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -163,6 +170,7 @@ export function OverviewPanel({
                   <th>YouTube</th>
                   <th>Instagram</th>
                   <th>Facebook</th>
+                  <th>TikTok</th>
                 </tr>
               </thead>
               <tbody>
@@ -188,8 +196,24 @@ export function OverviewPanel({
                         ({formatPct(ep.by_platform.youtube?.avg_view_pct || null)})
                       </span>
                     </td>
-                    <td>{formatInt(ep.by_platform.instagram?.views ?? 0)}</td>
-                    <td>{formatInt(ep.by_platform.facebook?.views ?? 0)}</td>
+                    <td>
+                      {formatInt(ep.by_platform.instagram?.views ?? 0)}{" "}
+                      <span className="mono">
+                        ({formatPct(ep.by_platform.instagram?.avg_view_pct || null)})
+                      </span>
+                    </td>
+                    <td>
+                      {formatInt(ep.by_platform.facebook?.views ?? 0)}{" "}
+                      <span className="mono">
+                        ({formatPct(ep.by_platform.facebook?.avg_view_pct || null)})
+                      </span>
+                    </td>
+                    <td>
+                      {formatInt(ep.by_platform.tiktok?.views ?? 0)}{" "}
+                      <span className="mono">
+                        ({formatPct(ep.by_platform.tiktok?.avg_view_pct || null)})
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>

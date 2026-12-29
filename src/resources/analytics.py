@@ -6,6 +6,7 @@ from fastapi import Query, status
 from fastapi.responses import JSONResponse
 
 from src.controllers.retention_analyzer import AnalyticsController
+from src.schemas.analytics_schema import PostAnalyticsImportSchema
 
 
 class AnalyticsResource:
@@ -31,4 +32,13 @@ class AnalyticsResource:
         return JSONResponse(
             content=payload,
             status_code=status.HTTP_200_OK,
+        )
+
+    def on_post_import(self, payload: PostAnalyticsImportSchema) -> JSONResponse:
+        """Processa `POST /analytics/import` para métricas manuais/CSV (ex.: TikTok)."""
+        controller = AnalyticsController()
+        saved = controller.import_platform_snapshot(payload)
+        return JSONResponse(
+            content=saved,
+            status_code=status.HTTP_201_CREATED,
         )

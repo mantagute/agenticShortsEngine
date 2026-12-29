@@ -1,14 +1,17 @@
 """Analisador de retenção por turno e agregador multi-plataforma de analytics."""
 
+from decimal import Decimal
 from typing import Any
 
 from src.controllers.base_controller import BaseController
+from src.controllers.metrics_controller import compute_effective_avg_view_pct
 from src.errors import EpisodeNotFound, InvalidRequestSchema
 from src.models.episode_status import EpisodeStatus
 from src.models.metrics import ChannelAudienceSnapshot, PlatformMetricsSnapshot
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.metrics_repository import MetricsRepository
 from src.repositories.turn_asset_repository import TurnAssetRepository
+from src.schemas.analytics_schema import PostAnalyticsImportSchema
 
 VALID_LOCALES = {"pt-BR", "en-US"}
 
@@ -479,3 +482,51 @@ class AnalyticsController(BaseController):
             "top_performing_topics": [title for _, title in topic_scores[:3]],
             "audience_comments": audience_comments[:10],
         }
+
+    def import_platform_snapshot(self, payload: PostAnalyticsImportSchema) -> dict[str, Any]:
+        """Persiste snapshot importado manualmente ou via CSV (ex.: TikTok Studio)."""
+        episode = self.episode_repository.get_by_key(payload.episode_key)
+        if episode is None:
+            raise EpisodeNotFound(
+                description=f"Episode '{payload.episode_key}' was not found.",
+                translation=f"O episódio '{payload.episode_key}' não foi encontrado.",
+            )
+
+        turn_assets = self.turn_asset_repository.list_by_episode(episode.id)
+        total_duration_ms = sum(int(asset.duration_ms or 0) for asset in turn_assets)
+        avg_watch_ms = round(payload.avg_watch_seconds * 1000)
+        effective_avg_pct = (
+            Decimal(str(round(min(200.0, payload.avg_view_pct), 2)))
+            if payload.avg_view_pct is not None
+            else compute_effective_avg_view_pct(
+                reported_pct=0.0,
+                avg_watch_ms=avg_watch_ms,
+                total_duration_ms=total_duration_ms,
+            )
+        )
+        cleaned_comments = [
+            comment.strip()[:180] for comment in payload.top_comments if comment.strip()
+        ]
+
+        saved = self.metrics_repository.create_platform_snapshot(
+            episode_id=episode.id,
+            platform=payload.platform,
+            external_video_id=payload.external_video_id.strip(),
+            views=payload.views,
+            reach=payload.reach,
+            likes=payload.likes,
+            comments=payload.comments,
+            shares=payload.shares,
+            saves=payload.saves,
+            avg_watch_ms=avg_watch_ms,
+            avg_view_pct=effective_avg_pct,
+            subs_gained=payload.subs_gained,
+            retention_curve=payload.retention_curve,
+            top_comments=cleaned_comments,
+        )
+        serialized = self._serialize_platform_snapshot(saved)
+        serialized["snapshot_key"] = saved.snapshot_key
+        serialized["episode_key"] = episode.episode_key
+        serialized["locale"] = episode.locale
+        self.session.commit()
+        return serialized

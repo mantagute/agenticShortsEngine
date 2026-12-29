@@ -15,6 +15,21 @@ from src.models.publication import EpisodePublication
 from src.ports.metrics_port import PlatformMetricsReader
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.metrics_repository import MetricsRepository
+from src.repositories.turn_asset_repository import TurnAssetRepository
+
+
+def compute_effective_avg_view_pct(
+    reported_pct: float,
+    avg_watch_ms: int,
+    total_duration_ms: int,
+) -> Decimal:
+    """Usa `avg_view_pct` da API ou calcula `avg_watch_ms / total_duration_ms`."""
+    if reported_pct > 0:
+        return Decimal(str(round(min(200.0, reported_pct), 2)))
+    if avg_watch_ms > 0 and total_duration_ms > 0:
+        computed = (avg_watch_ms / total_duration_ms) * 100.0
+        return Decimal(str(round(min(200.0, computed), 2)))
+    return Decimal("0.00")
 
 
 class VideoMetricsReader(Protocol):
@@ -42,6 +57,7 @@ class MetricsController(BaseController):
         self.platform_readers_by_locale = platform_readers_by_locale or {}
         self.episode_repository = EpisodeRepository(self.context)
         self.metrics_repository = MetricsRepository(self.context)
+        self.turn_asset_repository = TurnAssetRepository(self.context)
 
     def capture_published_metrics(
         self,
@@ -121,6 +137,8 @@ class MetricsController(BaseController):
 
         for episode in published_episodes:
             locale_readers = self.platform_readers_by_locale.get(episode.locale, {})
+            turn_assets = self.turn_asset_repository.list_by_episode(episode.id)
+            total_duration_ms = sum(int(asset.duration_ms or 0) for asset in turn_assets)
             for pub in episode.publications:
                 if (
                     pub.status != EpisodePublication.STATUS_PUBLISHED
@@ -144,6 +162,11 @@ class MetricsController(BaseController):
                     )
                     continue
 
+                effective_avg_pct = compute_effective_avg_view_pct(
+                    reported_pct=snap.avg_view_pct,
+                    avg_watch_ms=snap.avg_watch_ms,
+                    total_duration_ms=total_duration_ms,
+                )
                 saved = self.metrics_repository.create_platform_snapshot(
                     episode_id=episode.id,
                     platform=pub.platform,
@@ -155,7 +178,7 @@ class MetricsController(BaseController):
                     shares=snap.shares,
                     saves=snap.saves,
                     avg_watch_ms=snap.avg_watch_ms,
-                    avg_view_pct=Decimal(str(round(snap.avg_view_pct, 2))),
+                    avg_view_pct=effective_avg_pct,
                     subs_gained=snap.subs_gained,
                     retention_curve=snap.retention_curve,
                     traffic_sources=snap.traffic_sources,

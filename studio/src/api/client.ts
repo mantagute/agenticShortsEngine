@@ -10,6 +10,7 @@ import type {
   AnalyticsOverview,
   EpisodeAnalytics,
   EpisodeItem,
+  ImportMetricsPayload,
   LocaleFilter,
 } from "../types";
 
@@ -120,5 +121,18 @@ export function requeueFailedEpisode(episodeKey: string): Promise<EpisodeItem> {
       actor: "studio_web",
     }),
   });
+}
+
+/** Importa snapshot manual ou CSV (ex.: TikTok Studio) via `POST /analytics/import`. */
+export function importPlatformMetrics(
+  payload: ImportMetricsPayload
+): Promise<{ snapshot_key: string; episode_key: string; platform: string }> {
+  return apiFetch<{ snapshot_key: string; episode_key: string; platform: string }>(
+    "/analytics/import",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
 }
 

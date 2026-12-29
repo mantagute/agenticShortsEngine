@@ -10,7 +10,37 @@
 export type LocaleFilter = "all" | "pt-BR" | "en-US";
 
 /** Abas principais de navegação do Studio Web. */
-export type StudioTab = "overview" | "episode" | "queue";
+export type StudioTab = "overview" | "episode" | "queue" | "import";
+
+/** Payload de entrada para `POST /analytics/import` (TikTok / manual / CSV). */
+export type ImportMetricsPayload = {
+  /** Identificador público UUIDv4 do episódio. */
+  episode_key: string;
+  /** Plataforma de origem dos dados. */
+  platform: "tiktok" | "instagram" | "facebook" | "youtube";
+  /** ID externo opcional do vídeo (padrão `manual`). */
+  external_video_id?: string;
+  /** Total de visualizações. */
+  views: number;
+  /** Alcance único (quando disponível). */
+  reach?: number;
+  /** Total de curtidas. */
+  likes: number;
+  /** Total de comentários. */
+  comments: number;
+  /** Total de compartilhamentos. */
+  shares: number;
+  /** Total de salvamentos. */
+  saves: number;
+  /** Tempo médio assistido em segundos. */
+  avg_watch_seconds: number;
+  /** Retenção média percentual opcional (`0-500`). */
+  avg_view_pct?: number;
+  /** Novos seguidores ganhos com o vídeo. */
+  subs_gained?: number;
+  /** Comentários reais coletados da rede para Grounding Social. */
+  top_comments?: string[];
+};
 
 /** Agregado de métricas de uma plataforma dentro de um idioma. */
 export type PlatformAggregate = {
