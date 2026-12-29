@@ -104,6 +104,31 @@ def create_app() -> FastAPI:
     )
     veo_resource = VeoResource()
     application.add_api_route(
+        "/veo/episode/{episode_key}/slots",
+        veo_resource.on_get_slots,
+        methods=["GET"],
+    )
+    application.add_api_route(
+        "/veo/episode/{episode_key}/slots/{shot_index}",
+        veo_resource.on_put_slot,
+        methods=["PUT"],
+    )
+    application.add_api_route(
+        "/veo/episode/{episode_key}/slots/{shot_index}",
+        veo_resource.on_delete_slot,
+        methods=["DELETE"],
+    )
+    application.add_api_route(
+        "/veo/episode/{episode_key}/slots/{shot_index}/file",
+        veo_resource.on_get_slot_file,
+        methods=["GET"],
+    )
+    application.add_api_route(
+        "/veo/character-sheets/{persona_id}",
+        veo_resource.on_get_character_sheet,
+        methods=["GET"],
+    )
+    application.add_api_route(
         "/veo/episode/{episode_key}/assemble",
         veo_resource.on_post_assemble,
         methods=["POST"],

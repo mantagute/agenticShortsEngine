@@ -74,6 +74,12 @@ def process_pending_veo_jobs(database_session: Session) -> list[dict[str, object
         part_number: Literal[1, 2] | None = (
             1 if part_raw == 1 else 2 if part_raw == 2 else None
         )
+        raw_shot_indices = options.get("shot_indices")
+        shot_indices: list[int] | None = None
+        if isinstance(raw_shot_indices, list) and all(
+            isinstance(item, int) for item in raw_shot_indices
+        ):
+            shot_indices = list(raw_shot_indices)
 
         update_veo_job(episode_key, status="PROCESSING")
         try:
@@ -88,6 +94,7 @@ def process_pending_veo_jobs(database_session: Session) -> list[dict[str, object
                 part_number=part_number,
                 auto_trim_silence=bool(options.get("auto_trim_silence", True)),
                 submit_for_approval=bool(options.get("submit_for_approval", True)),
+                shot_indices=shot_indices,
             )
             update_veo_job(episode_key, status="DONE", result=result, error=None)
             if raw_clips:

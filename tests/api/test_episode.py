@@ -337,3 +337,124 @@ def test_patch_turn_invalidates_only_edited_turn_and_enforces_word_budget() -> N
     )
     assert overflow.status_code == 422
     assert overflow.json()["code"] == "ASE002004"
+
+    # Confirma recompilação automática de `veo_shots` e `veo_location_prompt`.
+    detail_after_edit = client.get(f"/episode/{episode_key}", headers=_auth_headers()).json()
+    script_after = detail_after_edit["script_json"]
+    assert script_after["veo_location_prompt"]
+    assert "parcelar conta de luz" in script_after["veo_shots"][1]["spoken_dialogue"]
+    assert "parcelar conta de luz" in script_after["veo_shots"][1]["veo_prompt"]
+
+
+def test_review_production_track_and_set_track_switch() -> None:
+    """Valida roteamento `production_track` na aprovação e troca via `SET_TRACK`."""
+    topic_key = _create_qualified_topic()
+    episode_key = client.post(
+        "/episode",
+        json={"topic_key": topic_key, "locale": "pt-BR"},
+        headers=_auth_headers(),
+    ).json()["episode_key"]
+    _force_episode_status(episode_key, EpisodeStatus.SCRIPTED)
+
+    review_resp = client.post(
+        f"/episode/{episode_key}/review",
+        json={
+            "stage": "SCRIPT",
+            "decision": "APPROVED",
+            "reviewer": "joao",
+            "production_track": "veo_manual",
+        },
+        headers=_auth_headers(),
+    )
+    assert review_resp.status_code == 201
+    detail = client.get(f"/episode/{episode_key}", headers=_auth_headers()).json()
+    assert detail["status"] == "SCRIPT_APPROVED"
+    assert detail["visual_renderer"] == "veo_manual"
+
+    switch_resp = client.patch(
+        f"/episode/{episode_key}",
+        json={
+            "action": "SET_TRACK",
+            "production_track": "remotion_2d",
+            "reason": "Operador mudou para 2D automatico",
+            "actor": "studio_web",
+        },
+        headers=_auth_headers(),
+    )
+    assert switch_resp.status_code == 200
+    assert switch_resp.json()["visual_renderer"] == "remotion_2d"
+
+    invalid_switch = client.patch(
+        f"/episode/{episode_key}",
+        json={
+            "action": "SET_TRACK",
+            "reason": "Sem informar trilha",
+            "actor": "studio_web",
+        },
+        headers=_auth_headers(),
+    )
+    assert invalid_switch.status_code == 400
+
+
+def test_veo_slots_endpoints_and_assemble_from_slots(tmp_path) -> None:
+    """Valida CRUD de `/veo/episode/{key}/slots`, character sheets e assemble via slots."""
+    from unittest.mock import patch
+
+    import src.resources.veo as veo_resource_module
+
+    topic_key = _create_qualified_topic()
+    episode_key = client.post(
+        "/episode",
+        json={"topic_key": topic_key, "locale": "pt-BR"},
+        headers=_auth_headers(),
+    ).json()["episode_key"]
+    _seed_scripted_episode_with_cached_turns(episode_key)
+
+    with patch.object(veo_resource_module, "DEFAULT_STORAGE_ROOT", tmp_path):
+        initial = client.get(f"/veo/episode/{episode_key}/slots", headers=_auth_headers())
+        assert initial.status_code == 200
+        assert initial.json()["expected_shots"] == 7
+        assert initial.json()["uploaded_count"] == 0
+
+        put_resp = client.put(
+            f"/veo/episode/{episode_key}/slots/1",
+            files={"clip": ("shot1.mp4", b"fake-mp4-bytes", "video/mp4")},
+            headers=_auth_headers(),
+        )
+        assert put_resp.status_code == 200
+        assert put_resp.json()["uploaded_count"] == 1
+        assert put_resp.json()["slots"][0]["shot_index"] == 1
+
+        file_resp = client.get(
+            f"/veo/episode/{episode_key}/slots/1/file",
+            headers=_auth_headers(),
+        )
+        assert file_resp.status_code == 200
+        assert file_resp.content == b"fake-mp4-bytes"
+
+        assemble_resp = client.post(
+            f"/veo/episode/{episode_key}/assemble",
+            data={"include_bgm": "true", "show_headline_card": "true"},
+            headers=_auth_headers(),
+        )
+        assert assemble_resp.status_code == 202
+        assert assemble_resp.json()["status"] == "QUEUED"
+        assert assemble_resp.json()["clips_count"] == 1
+
+        from src.engines.veo_job_queue import read_veo_job
+
+        job = read_veo_job(episode_key, storage_root=tmp_path)
+        assert job is not None
+        assert job["options"]["shot_indices"] == [1]
+
+        del_resp = client.delete(
+            f"/veo/episode/{episode_key}/slots/1",
+            headers=_auth_headers(),
+        )
+        assert del_resp.status_code == 200
+        assert del_resp.json()["uploaded_count"] == 0
+
+    invalid_sheet = client.get("/veo/character-sheets/unknown", headers=_auth_headers())
+    assert invalid_sheet.status_code == 404
+    valid_sheet = client.get("/veo/character-sheets/intelectual", headers=_auth_headers())
+    assert valid_sheet.status_code == 200

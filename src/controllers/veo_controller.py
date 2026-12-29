@@ -19,6 +19,7 @@ from src.connectors.news_preview_connector import (
     extract_domain_and_site_name,
     format_published_date,
 )
+from src.constants import VEO_RENDERER_LABEL
 from src.controllers.base_controller import BaseController
 from src.dtos.episode_dto import EpisodeDTO
 from src.engines.alignment_engine import ProportionalASREngine
@@ -49,7 +50,6 @@ TRAILING_SILENCE_PAD_MS = 320
 MIN_DEAD_AIR_TO_TRIM_MS = 500
 MIN_CLIP_TRIM_DURATION_MS = 1_200
 DEFAULT_BGM_MOOD = "studio_groove"
-VEO_RENDERER_LABEL = "veo_remotion_cinema_3d"
 
 
 def _transcribe_raw_whisper_words(
@@ -128,6 +128,7 @@ class VeoController(BaseController):
         part_number: Literal[1, 2] | None = None,
         auto_trim_silence: bool = True,
         submit_for_approval: bool = True,
+        shot_indices: list[int] | None = None,
     ) -> dict[str, Any]:
         """Monta clipes Veo, alinha legendas, mixa áudio e renderiza `final.mp4`."""
         episode = self.episode_repository.get_by_key(episode_key)
@@ -157,7 +158,15 @@ class VeoController(BaseController):
         cursor_ms = 0
 
         for idx, raw_clip_path in enumerate(clip_paths):
-            speaker, emotion, expected_text = self._resolve_clip_metadata(script, idx)
+            metadata_index = (
+                shot_indices[idx]
+                if shot_indices is not None and idx < len(shot_indices)
+                else idx
+            )
+            speaker, emotion, expected_text = self._resolve_clip_metadata(
+                script,
+                metadata_index,
+            )
             extracted_wav = clips_dir / f"clip_{idx:02d}.wav"
             norm_mp4 = clips_dir / f"clip_{idx:02d}_norm.mp4"
 
