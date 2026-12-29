@@ -97,6 +97,7 @@ class ControlPlaneClient:
         decision: str,
         reviewer: str,
         notes: str | None = None,
+        production_track: str | None = None,
     ) -> dict[str, Any]:
         """Envia decisão HITL via `POST /episode/{episode_key}/review`."""
         body: dict[str, Any] = {
@@ -106,6 +107,8 @@ class ControlPlaneClient:
         }
         if notes is not None:
             body["notes"] = notes
+        if production_track is not None:
+            body["production_track"] = production_track
         return dict(
             self._request_json(
                 "POST",

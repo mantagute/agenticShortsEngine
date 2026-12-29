@@ -79,6 +79,7 @@ class _FakeControlPlaneClient:
         decision: str,
         reviewer: str,
         notes: str | None = None,
+        production_track: str | None = None,
     ) -> dict[str, Any]:
         """Registra a revisão em memória ou simula erro HTTP da API."""
         if self.fail_next_review is not None:
@@ -89,6 +90,7 @@ class _FakeControlPlaneClient:
             "decision": decision,
             "reviewer": reviewer,
             "notes": notes,
+            "production_track": production_track,
         }
         self.reviews_submitted.append(record)
         return record
@@ -282,7 +284,7 @@ def test_unauthorized_chat_id_is_silently_blocked() -> None:
 
 
 def test_pending_formats_card_with_inline_approval_and_edit_buttons() -> None:
-    """Comando `/pending` envia cartão formatado com Aprovar, Rejeitar e Editar."""
+    """Comando `/pending` envia cartão com Aprovar Veo, Aprovar 2D, Editar e Rejeitar."""
     api_client = _FakeControlPlaneClient()
     messenger = _FakeHITLMessenger()
     controller = HITLBotController(
@@ -298,9 +300,45 @@ def test_pending_formats_card_with_inline_approval_and_edit_buttons() -> None:
     assert "Vikings de IA e o Boleto" in sent["text"]
     assert "[0] INTELECTUAL" in sent["text"]
     keyboard = sent["reply_markup"]["inline_keyboard"]
-    assert keyboard[0][0]["callback_data"] == "approve_script:ep-123"
-    assert keyboard[0][1]["callback_data"] == "reject_script:ep-123"
+    assert keyboard[0][0]["callback_data"] == "approve_veo:ep-123"
+    assert keyboard[0][1]["callback_data"] == "approve_2d:ep-123"
     assert keyboard[1][0]["callback_data"] == "pick_edit:ep-123"
+    assert keyboard[1][1]["callback_data"] == "reject_script:ep-123"
+
+
+def test_approve_veo_and_approve_2d_route_production_track() -> None:
+    """Botões `approve_veo` e `approve_2d` enviam `production_track` e carimbam correto."""
+    api_client = _FakeControlPlaneClient()
+    messenger = _FakeHITLMessenger()
+    controller = HITLBotController(
+        api_client=api_client,
+        messenger=messenger,
+        allowed_chat_id="999",
+    )
+
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-veo",
+                "data": "approve_veo:ep-123",
+                "message": {"chat": {"id": "999"}, "message_id": 10, "text": "Card Veo"},
+            }
+        }
+    )
+    assert api_client.reviews_submitted[-1]["production_track"] == "veo_manual"
+    assert "APROVADO PARA VEO" in messenger.edited_messages[-1]["text"]
+
+    controller.handle_update(
+        {
+            "callback_query": {
+                "id": "cb-2d",
+                "data": "approve_2d:ep-123",
+                "message": {"chat": {"id": "999"}, "message_id": 11, "text": "Card 2D"},
+            }
+        }
+    )
+    assert api_client.reviews_submitted[-1]["production_track"] == "remotion_2d"
+    assert "APROVADO 2D AUTO" in messenger.edited_messages[-1]["text"]
 
 
 def test_approve_stamps_card_and_removes_inline_buttons() -> None:
@@ -392,7 +430,7 @@ def test_guided_button_edit_flow_updates_turn_and_refreshes_card() -> None:
     assert refreshed["message_id"] == 55
     assert "Ninguem aguenta mais discurso de coach no busao!" in refreshed["text"]
     assert refreshed["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == (
-        "approve_script:ep-123"
+        "approve_veo:ep-123"
     )
 
 
@@ -541,6 +579,7 @@ def test_approve_video_submits_stage2_review_and_stamps_caption() -> None:
             "decision": "APPROVED",
             "reviewer": "telegram_operator",
             "notes": None,
+            "production_track": None,
         }
     ]
     assert messenger.callbacks == [("cb-vid-ok", "Vídeo APPROVED!")]

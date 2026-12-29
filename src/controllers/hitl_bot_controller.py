@@ -27,9 +27,11 @@ from src.dtos.hitl_presenter import (
 from src.ports.hitl_port import EpisodeControlPlane, HITLMessenger
 from src.utils.logger import get_logger
 
-SCRIPT_DECISION_MAP: dict[str, str] = {
-    "approve_script": "APPROVED",
-    "reject_script": "REJECTED",
+SCRIPT_ACTION_MAP: dict[str, tuple[str, str | None]] = {
+    "approve_veo": ("APPROVED", "veo_manual"),
+    "approve_2d": ("APPROVED", "remotion_2d"),
+    "approve_script": ("APPROVED", None),
+    "reject_script": ("REJECTED", None),
 }
 VIDEO_DECISION_MAP: dict[str, str] = {
     "approve_video": "APPROVED",
@@ -519,14 +521,16 @@ class HITLBotController:
                 raw_turn_index=parts[2],
             )
             return
-        if action in SCRIPT_DECISION_MAP and len(parts) == 2:
+        if action in SCRIPT_ACTION_MAP and len(parts) == 2:
+            decision, production_track = SCRIPT_ACTION_MAP[action]
             self._handle_decision_callback(
                 chat_id=chat_id,
                 message_id=message_id,
                 original_text=original_text,
                 callback_id=callback_id,
                 episode_key=parts[1],
-                decision=SCRIPT_DECISION_MAP[action],
+                decision=decision,
+                production_track=production_track,
             )
             return
         if action in VIDEO_DECISION_MAP and len(parts) == 2:
@@ -642,6 +646,7 @@ class HITLBotController:
         callback_id: str,
         episode_key: str,
         decision: str,
+        production_track: str | None = None,
     ) -> None:
         """Publica aprovação/rejeição na API, remove botões e carimba o cartão."""
         try:
@@ -650,6 +655,7 @@ class HITLBotController:
                 stage="SCRIPT",
                 decision=decision,
                 reviewer=self.reviewer_name,
+                production_track=production_track,
             )
         except ControlPlaneAPIError as api_error:
             self.messenger.answer_callback_query(callback_id, f"Erro {api_error.code}")
@@ -663,7 +669,13 @@ class HITLBotController:
         if pending is not None and pending.episode_key == episode_key:
             self._pending_edits.pop(chat_id, None)
 
-        self.messenger.answer_callback_query(callback_id, f"Roteiro {decision}!")
+        if decision == "APPROVED" and production_track == "veo_manual":
+            toast = "Aprovado para Veo!"
+        elif decision == "APPROVED" and production_track == "remotion_2d":
+            toast = "Aprovado 2D Auto!"
+        else:
+            toast = f"Roteiro {decision}!"
+        self.messenger.answer_callback_query(callback_id, toast)
         if message_id is not None:
             episode_fallback = None if original_text else self.api_client.get_episode(episode_key)
             stamped_text = format_decided_script_card(
@@ -671,6 +683,7 @@ class HITLBotController:
                 decision=decision,
                 original_text=original_text,
                 episode=episode_fallback,
+                production_track=production_track,
             )
             self.messenger.edit_message_text(
                 chat_id=chat_id,
@@ -680,9 +693,10 @@ class HITLBotController:
             )
             return
 
+        track_suffix = f" ({production_track})" if production_track else ""
         self.messenger.send_message(
             chat_id,
-            f"Decisão registrada: {episode_key} -> SCRIPT {decision}.",
+            f"Decisão registrada: {episode_key} -> SCRIPT {decision}{track_suffix}.",
         )
 
     def _handle_video_decision_callback(

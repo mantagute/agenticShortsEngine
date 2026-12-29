@@ -38,9 +38,15 @@ def format_decided_script_card(
     decision: str,
     original_text: str | None = None,
     episode: dict[str, Any] | None = None,
+    production_track: str | None = None,
 ) -> str:
     """Adiciona o carimbo imutável da decisão humana no topo do cartão do episódio."""
-    stamp = DECISION_STAMP_LABELS.get(decision, f"DECISÃO: {decision}")
+    if decision == "APPROVED" and production_track == "veo_manual":
+        stamp = "✅ DECISÃO: APROVADO PARA VEO (Aguardando clipes no Veo Studio)"
+    elif decision == "APPROVED" and production_track == "remotion_2d":
+        stamp = "✅ DECISÃO: APROVADO 2D AUTO (SCRIPT_APPROVED)"
+    else:
+        stamp = DECISION_STAMP_LABELS.get(decision, f"DECISÃO: {decision}")
     if original_text:
         return f"{stamp}\n\n{original_text}"
     if episode is not None:
@@ -49,24 +55,28 @@ def format_decided_script_card(
 
 
 def build_script_review_keyboard(episode_key: str) -> dict[str, Any]:
-    """Cria teclado inline de Estágio 1 (Aprovar, Rejeitar e Editar Fala)."""
+    """Cria teclado inline de Estágio 1 (Veo Manual, 2D Auto, Editar e Rejeitar)."""
     return {
         "inline_keyboard": [
             [
                 {
-                    "text": "✅ Aprovar",
-                    "callback_data": f"approve_script:{episode_key}",
+                    "text": "🎬 Aprovar Veo",
+                    "callback_data": f"approve_veo:{episode_key}",
                 },
                 {
-                    "text": "❌ Rejeitar",
-                    "callback_data": f"reject_script:{episode_key}",
+                    "text": "⚡ Aprovar 2D",
+                    "callback_data": f"approve_2d:{episode_key}",
                 },
             ],
             [
                 {
                     "text": "✏️ Editar Fala",
                     "callback_data": f"pick_edit:{episode_key}",
-                }
+                },
+                {
+                    "text": "❌ Rejeitar",
+                    "callback_data": f"reject_script:{episode_key}",
+                },
             ],
         ]
     }

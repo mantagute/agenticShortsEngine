@@ -78,6 +78,7 @@ class EpisodeControlPlane(Protocol):
         decision: str,
         reviewer: str,
         notes: str | None = None,
+        production_track: str | None = None,
     ) -> dict[str, Any]:
         """Registra uma decisão HITL (`APPROVED` ou `REJECTED`) na API."""
         ...
