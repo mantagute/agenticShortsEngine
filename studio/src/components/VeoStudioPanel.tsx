@@ -24,11 +24,13 @@ import {
   assembleVeoEpisode,
   generateEpisodeVeoShots,
   getEpisodeDetail,
+  getVeoJobStatus,
 } from "../api/client";
 import type {
   EpisodeDetail,
   EpisodeItem,
   VeoAssembleResponse,
+  VeoJobStatusResponse,
 } from "../types";
 import styles from "./VeoStudioPanel.module.css";
 
@@ -87,6 +89,7 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
   const [submitForApproval, setSubmitForApproval] = useState(true);
 
   const [assembling, setAssembling] = useState(false);
+  const [jobStatus, setJobStatus] = useState<VeoJobStatusResponse | null>(null);
   const [assembleResult, setAssembleResult] = useState<VeoAssembleResponse | null>(null);
   const [previewTimestamp, setPreviewTimestamp] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
@@ -96,14 +99,20 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
       return;
     }
     let active = true;
-    getEpisodeDetail(effectiveKey)
-      .then((detail) => {
+    Promise.all([getEpisodeDetail(effectiveKey), getVeoJobStatus(effectiveKey)])
+      .then(([detail, currentJob]) => {
         if (!active) {
           return;
         }
         setEpisodeDetail(detail);
+        setJobStatus(currentJob);
         setError(null);
-        setAssembleResult(null);
+        setAssembleResult(currentJob.status === "DONE" ? currentJob.result : null);
+        if (currentJob.status === "DONE" && currentJob.result) {
+          setPreviewTimestamp(Date.now());
+        } else if (currentJob.status === "FAILED" && currentJob.error) {
+          setError(currentJob.error);
+        }
         if (detail.bgm_mood) {
           setBgmMood(detail.bgm_mood);
         } else if (detail.script_json?.bgm_mood) {
@@ -130,6 +139,46 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
     };
   }, [effectiveKey]);
 
+  const activeJobStatus =
+    jobStatus?.episode_key === effectiveKey ? jobStatus.status : "IDLE";
+  const isJobRunning =
+    activeJobStatus === "QUEUED" || activeJobStatus === "PROCESSING";
+
+  useEffect(() => {
+    if (!effectiveKey || !isJobRunning) {
+      return;
+    }
+    let active = true;
+    const intervalId = window.setInterval(() => {
+      getVeoJobStatus(effectiveKey)
+        .then((nextJob) => {
+          if (!active) {
+            return;
+          }
+          setJobStatus(nextJob);
+          if (nextJob.status === "DONE" && nextJob.result) {
+            setAssembleResult(nextJob.result);
+            setEpisodeDetail(nextJob.result.episode);
+            setPreviewTimestamp(Date.now());
+            void onAssembled();
+          } else if (nextJob.status === "FAILED") {
+            setError(nextJob.error ?? "Falha no processamento do vídeo no worker.");
+          }
+        })
+        .catch((err) => {
+          if (active) {
+            setError(
+              err instanceof Error ? err.message : "Falha ao consultar status do job."
+            );
+          }
+        });
+    }, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [effectiveKey, isJobRunning, onAssembled]);
+
   const activeDetail =
     episodeDetail?.episode_key === effectiveKey ? episodeDetail : null;
   const shots = activeDetail?.script_json?.veo_shots ?? [];
@@ -147,6 +196,7 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
   function handleEpisodeChange(nextKey: string): void {
     setSelectedKey(nextKey);
     setLoadingDetail(Boolean(nextKey));
+    setJobStatus(null);
     setError(null);
     setAssembleResult(null);
   }
@@ -230,14 +280,17 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
     }
 
     try {
-      const result = await assembleVeoEpisode(effectiveKey, formData);
-      setAssembleResult(result);
-      setEpisodeDetail(result.episode);
-      setPreviewTimestamp(Date.now());
-      await onAssembled();
+      const response = await assembleVeoEpisode(effectiveKey, formData);
+      setJobStatus(response);
+      if (response.status === "DONE" && response.result) {
+        setAssembleResult(response.result);
+        setEpisodeDetail(response.result.episode);
+        setPreviewTimestamp(Date.now());
+        await onAssembled();
+      }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Falha na montagem dos clipes Veo."
+        err instanceof Error ? err.message : "Falha ao enviar clipes Veo para a fila."
       );
     } finally {
       setAssembling(false);
@@ -506,14 +559,30 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
           <button
             type="button"
             className={`btn btn-active ${styles.submitBtn}`}
-            disabled={!effectiveKey || clips.length === 0 || assembling}
+            disabled={!effectiveKey || clips.length === 0 || assembling || isJobRunning}
             onClick={() => void handleAssemble()}
           >
             <Clapperboard size={16} />
             {assembling
-              ? "Montando vídeo Cinema 3D..."
-              : `Montar Vídeo Cinema 3D (${clips.length} clipe${clips.length === 1 ? "" : "s"})`}
+              ? "Enviando clipes..."
+              : isJobRunning
+                ? activeJobStatus === "PROCESSING"
+                  ? "Renderizando no worker..."
+                  : "Na fila do worker..."
+                : `Montar Vídeo Cinema 3D (${clips.length} clipe${clips.length === 1 ? "" : "s"})`}
           </button>
+
+          {isJobRunning && (
+            <div className={styles.previewWrap}>
+              <div className={styles.badgeRow}>
+                <span className={styles.badgeWarn}>
+                  {activeJobStatus === "PROCESSING"
+                    ? "Processando ffmpeg + Remotion no worker..."
+                    : "Na fila do worker — renderizando Cinema 3D em background..."}
+                </span>
+              </div>
+            </div>
+          )}
 
           {assembleResult && (
             <div className={styles.previewWrap}>

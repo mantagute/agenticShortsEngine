@@ -325,3 +325,24 @@ export type VeoAssembleResponse = {
   /** URL relativa de streaming/download do vídeo final. */
   preview_url: string;
 };
+
+/** Estado da fila assíncrona de montagem Veo no worker. */
+export type VeoJobStatus = "IDLE" | "QUEUED" | "PROCESSING" | "DONE" | "FAILED";
+
+/** Resposta de `POST /veo/episode/{key}/assemble` e `GET /veo/episode/{key}/status`. */
+export type VeoJobStatusResponse = {
+  /** ID curto do job na fila (ausente quando `IDLE`). */
+  job_id?: string | null;
+  /** Identificador público UUIDv4 do episódio. */
+  episode_key: string;
+  /** Estado atual do processamento em background. */
+  status: VeoJobStatus;
+  /** Quantidade de clipes enviados no job. */
+  clips_count?: number;
+  /** Resultado final quando `status === "DONE"`. */
+  result: VeoAssembleResponse | null;
+  /** Mensagem de erro quando `status === "FAILED"`. */
+  error: string | null;
+  /** URL relativa para polling de status (retornada em `202 Accepted`). */
+  status_url?: string;
+};

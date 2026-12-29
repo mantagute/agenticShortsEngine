@@ -13,7 +13,7 @@ import type {
   EpisodeItem,
   ImportMetricsPayload,
   LocaleFilter,
-  VeoAssembleResponse,
+  VeoJobStatusResponse,
 } from "../types";
 
 /** Erro tipado preservando `status`, `code` e mensagem amigável da API. */
@@ -150,11 +150,11 @@ export function generateEpisodeVeoShots(episodeKey: string): Promise<EpisodeDeta
   });
 }
 
-/** Envia clipes `.mp4` (multipart) para montagem Cinema 3D em `/veo/episode/{key}/assemble`. */
+/** Envia clipes `.mp4` (multipart) para a fila assíncrona de montagem Veo (`202`). */
 export async function assembleVeoEpisode(
   episodeKey: string,
   formData: FormData
-): Promise<VeoAssembleResponse> {
+): Promise<VeoJobStatusResponse> {
   // Não definir Content-Type manualmente para o navegador incluir o boundary multipart.
   const response = await fetch(`/veo/episode/${episodeKey}/assemble`, {
     method: "POST",
@@ -179,6 +179,11 @@ export async function assembleVeoEpisode(
     throw new StudioApiError(response.status, code, message);
   }
 
-  return (await response.json()) as VeoAssembleResponse;
+  return (await response.json()) as VeoJobStatusResponse;
+}
+
+/** Consulta o status atual da montagem Veo via `GET /veo/episode/{key}/status`. */
+export function getVeoJobStatus(episodeKey: string): Promise<VeoJobStatusResponse> {
+  return apiFetch<VeoJobStatusResponse>(`/veo/episode/${episodeKey}/status`);
 }
 

@@ -9,12 +9,16 @@ Executa ciclos completos e idempotentes abrindo uma sessão limpa por tick:
 
 import json
 import random
+import shutil
 import sys
 import time
 from datetime import date, datetime
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+from sqlalchemy.orm import Session
 
 from src.config import get_settings
 from src.controllers.audio_factory import build_audio_providers
@@ -27,9 +31,11 @@ from src.controllers.pipeline_orchestrator import PipelineOrchestrator
 from src.controllers.publish_controller import PublishController
 from src.controllers.publish_factory import build_media_uploader, build_publishers_by_locale
 from src.controllers.render_controller import RenderController
+from src.controllers.veo_controller import VeoController
 from src.controllers.writers_room import WritersRoomController
 from src.database import Context, SessionLocal, request_context_var
 from src.engines.remotion_renderer import RemotionVisualRenderer
+from src.engines.veo_job_queue import list_queued_veo_jobs, update_veo_job
 from src.errors import ProviderCallError
 from src.utils.config_loader import load_engine_settings
 from src.utils.logger import get_logger
@@ -52,6 +58,50 @@ DEFAULT_FEEDS: list[tuple[str, str]] = [
 
 BASE_POLL_SECONDS = 30.0
 STORAGE_RETENTION_DAYS = 7
+
+def process_pending_veo_jobs(database_session: Session) -> list[dict[str, object]]:
+    """Processa jobs assíncronos de montagem Veo enfileirados em `storage/veo_jobs/`."""
+    logger = get_logger(__name__)
+    processed: list[dict[str, object]] = []
+    for job in list_queued_veo_jobs():
+        episode_key = str(job.get("episode_key", ""))
+        if not episode_key:
+            continue
+        raw_clips = [Path(str(path_str)) for path_str in job.get("clip_paths", [])]
+        options_raw = job.get("options")
+        options = options_raw if isinstance(options_raw, dict) else {}
+        part_raw = options.get("part_number")
+        part_number: Literal[1, 2] | None = (
+            1 if part_raw == 1 else 2 if part_raw == 2 else None
+        )
+
+        update_veo_job(episode_key, status="PROCESSING")
+        try:
+            controller = VeoController()
+            result = controller.assemble_episode_clips(
+                episode_key=episode_key,
+                clip_paths=raw_clips,
+                bgm_mood=options.get("bgm_mood"),
+                include_bgm=bool(options.get("include_bgm", True)),
+                show_headline_card=bool(options.get("show_headline_card", True)),
+                show_subtitles=bool(options.get("show_subtitles", True)),
+                part_number=part_number,
+                auto_trim_silence=bool(options.get("auto_trim_silence", True)),
+                submit_for_approval=bool(options.get("submit_for_approval", True)),
+            )
+            update_veo_job(episode_key, status="DONE", result=result, error=None)
+            if raw_clips:
+                upload_dir = raw_clips[0].parent
+                if "veo_uploads" in upload_dir.parts:
+                    shutil.rmtree(upload_dir, ignore_errors=True)
+            processed.append({"episode_key": episode_key, "status": "DONE"})
+        except Exception as exc:  # noqa: BLE001
+            database_session.rollback()
+            logger.warning("Veo job failed for '%s': %s", episode_key, exc)
+            update_veo_job(episode_key, status="FAILED", error=str(exc))
+            processed.append({"episode_key": episode_key, "status": "FAILED"})
+    return processed
+
 
 def run_single_cycle(enable_curation: bool = True) -> dict[str, object]:
     """Executa 1 ciclo completo do pipeline com sessão e contexto isolados."""
@@ -98,11 +148,13 @@ def run_single_cycle(enable_curation: bool = True) -> dict[str, object]:
             respect_publish_windows=engine_settings.cadence.respect_publish_windows,
             jitter_minutes=engine_settings.cadence.publish_jitter_minutes,
         )
+        veo_jobs = process_pending_veo_jobs(database_session)
         work_result = orchestrator.process_next_work_item()
         cleaned_keys = orchestrator.run_storage_cleanup(retention_days=STORAGE_RETENTION_DAYS)
 
         return {
             "curated_topic": curated["topic"]["topic_key"] if curated else None,
+            "veo_jobs_processed": len(veo_jobs),
             "work_item": work_result,
             "publications_attempted": len(publications),
             "storage_cleaned": cleaned_keys,
@@ -136,6 +188,7 @@ def run_worker_forever(run_once: bool = False, skip_curation: bool = False) -> N
             if any(
                 [
                     cycle_summary["curated_topic"],
+                    cycle_summary["veo_jobs_processed"],
                     cycle_summary["work_item"],
                     cycle_summary["publications_attempted"],
                     cycle_summary["storage_cleaned"],

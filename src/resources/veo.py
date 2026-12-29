@@ -1,23 +1,26 @@
-"""Resource HTTP para montagem, pós-produção e preview de vídeos Veo Studio."""
+"""Resource HTTP para fila assíncrona, montagem e preview de vídeos Veo Studio."""
 
 import re
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
+from uuid import uuid4
 
 from fastapi import File, Form, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 
 from src.controllers.veo_controller import VeoController
+from src.database import get_current_context
+from src.engines.veo_job_queue import enqueue_veo_job, read_veo_job
 from src.errors import EpisodeNotFound, InvalidEpisodeTransition
+from src.repositories.episode_repository import EpisodeRepository
 
 SAFE_EPISODE_KEY_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 DEFAULT_STORAGE_ROOT = Path("storage")
 
 
 class VeoResource:
-    """Porta de entrada HTTP para upload de clipes Veo 3 e preview do MP4 final."""
+    """Porta de entrada HTTP para upload de clipes Veo 3, status da fila e preview."""
 
     async def on_post_assemble(
         self,
@@ -30,8 +33,9 @@ class VeoResource:
         part_number: Annotated[int | None, Form()] = None,
         auto_trim_silence: Annotated[bool, Form()] = True,
         submit_for_approval: Annotated[bool, Form()] = True,
+        sync: Annotated[bool, Form()] = False,
     ) -> JSONResponse:
-        """Processa `POST /veo/episode/{episode_key}/assemble` via multipart."""
+        """Processa `POST /veo/episode/{episode_key}/assemble` (assíncrono por padrão)."""
         if not SAFE_EPISODE_KEY_RE.fullmatch(episode_key):
             raise EpisodeNotFound(
                 description=f"Invalid episode key '{episode_key}'.",
@@ -48,33 +52,118 @@ class VeoResource:
                 translation="O número da parte deve ser 1, 2 ou vazio.",
             )
 
+        context = get_current_context()
+        if EpisodeRepository(context).get_by_key(episode_key) is None:
+            raise EpisodeNotFound(
+                description=f"Episode '{episode_key}' was not found.",
+                translation=f"O episódio '{episode_key}' não foi encontrado.",
+            )
+
         resolved_part: Literal[1, 2] | None = (
             1 if part_number == 1 else 2 if part_number == 2 else None
         )
+        job_id = uuid4().hex[:12]
+        upload_dir = DEFAULT_STORAGE_ROOT / "episodes" / episode_key / "veo_uploads" / job_id
+        upload_dir.mkdir(parents=True, exist_ok=True)
 
-        with tempfile.TemporaryDirectory(prefix="ase_veo_upload_") as upload_dir_str:
-            upload_dir = Path(upload_dir_str)
-            saved_paths: list[Path] = []
-            for idx, upload in enumerate(clips):
-                dest_path = upload_dir / f"{idx:02d}.mp4"
-                with dest_path.open("wb") as target_file:
-                    shutil.copyfileobj(upload.file, target_file)
-                saved_paths.append(dest_path)
+        saved_paths: list[Path] = []
+        for idx, upload in enumerate(clips):
+            dest_path = upload_dir / f"{idx:02d}.mp4"
+            with dest_path.open("wb") as target_file:
+                shutil.copyfileobj(upload.file, target_file)
+            saved_paths.append(dest_path)
 
-            controller = VeoController(storage_root=DEFAULT_STORAGE_ROOT)
-            result = controller.assemble_episode_clips(
-                episode_key=episode_key,
-                clip_paths=saved_paths,
-                bgm_mood=bgm_mood or None,
-                include_bgm=include_bgm,
-                show_headline_card=show_headline_card,
-                show_subtitles=show_subtitles,
-                part_number=resolved_part,
-                auto_trim_silence=auto_trim_silence,
-                submit_for_approval=submit_for_approval,
+        options = {
+            "bgm_mood": bgm_mood or None,
+            "include_bgm": include_bgm,
+            "show_headline_card": show_headline_card,
+            "show_subtitles": show_subtitles,
+            "part_number": resolved_part,
+            "auto_trim_silence": auto_trim_silence,
+            "submit_for_approval": submit_for_approval,
+        }
+
+        if sync:
+            try:
+                controller = VeoController(storage_root=DEFAULT_STORAGE_ROOT)
+                result = controller.assemble_episode_clips(
+                    episode_key=episode_key,
+                    clip_paths=saved_paths,
+                    bgm_mood=bgm_mood or None,
+                    include_bgm=include_bgm,
+                    show_headline_card=show_headline_card,
+                    show_subtitles=show_subtitles,
+                    part_number=resolved_part,
+                    auto_trim_silence=auto_trim_silence,
+                    submit_for_approval=submit_for_approval,
+                )
+            finally:
+                shutil.rmtree(upload_dir, ignore_errors=True)
+            return JSONResponse(
+                content={
+                    "job_id": job_id,
+                    "episode_key": episode_key,
+                    "status": "DONE",
+                    "clips_count": len(saved_paths),
+                    "result": result,
+                    "error": None,
+                },
+                status_code=status.HTTP_200_OK,
             )
 
-        return JSONResponse(content=result, status_code=status.HTTP_200_OK)
+        manifest = enqueue_veo_job(
+            episode_key=episode_key,
+            clip_paths=saved_paths,
+            options=options,
+            storage_root=DEFAULT_STORAGE_ROOT,
+            job_id=job_id,
+        )
+        return JSONResponse(
+            content={
+                "job_id": manifest["job_id"],
+                "episode_key": episode_key,
+                "status": "QUEUED",
+                "clips_count": manifest["clips_count"],
+                "result": None,
+                "error": None,
+                "status_url": f"/veo/episode/{episode_key}/status",
+            },
+            status_code=status.HTTP_202_ACCEPTED,
+        )
+
+    def on_get_status(self, episode_key: str) -> JSONResponse:
+        """Retorna o status atual do job assíncrono de montagem Veo."""
+        if not SAFE_EPISODE_KEY_RE.fullmatch(episode_key):
+            raise EpisodeNotFound(
+                description=f"Invalid episode key '{episode_key}'.",
+                translation="Chave de episódio inválida.",
+            )
+
+        manifest = read_veo_job(episode_key, storage_root=DEFAULT_STORAGE_ROOT)
+        if manifest is None:
+            return JSONResponse(
+                content={
+                    "episode_key": episode_key,
+                    "status": "IDLE",
+                    "result": None,
+                    "error": None,
+                },
+                status_code=status.HTTP_200_OK,
+            )
+
+        return JSONResponse(
+            content={
+                "job_id": manifest.get("job_id"),
+                "episode_key": manifest.get("episode_key", episode_key),
+                "status": manifest.get("status", "IDLE"),
+                "clips_count": manifest.get("clips_count"),
+                "created_at": manifest.get("created_at"),
+                "updated_at": manifest.get("updated_at"),
+                "result": manifest.get("result"),
+                "error": manifest.get("error"),
+            },
+            status_code=status.HTTP_200_OK,
+        )
 
     def on_get_preview(self, episode_key: str) -> FileResponse:
         """Serve `storage/episodes/{episode_key}/final.mp4` com bloqueio de traversal."""

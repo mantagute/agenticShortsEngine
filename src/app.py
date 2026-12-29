@@ -109,6 +109,11 @@ def create_app() -> FastAPI:
         methods=["POST"],
     )
     application.add_api_route(
+        "/veo/episode/{episode_key}/status",
+        veo_resource.on_get_status,
+        methods=["GET"],
+    )
+    application.add_api_route(
         "/veo/episode/{episode_key}/preview",
         veo_resource.on_get_preview,
         methods=["GET"],

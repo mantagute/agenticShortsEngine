@@ -14,6 +14,12 @@ from src.engines.veo_assembler import (
     normalize_veo_clip,
     probe_video_duration_ms,
 )
+from src.engines.veo_job_queue import (
+    enqueue_veo_job,
+    list_queued_veo_jobs,
+    read_veo_job,
+    update_veo_job,
+)
 from src.ports.asr_port import AlignedWord
 from src.ports.visual_port import RenderEpisodeRequest, VisualTurnInput
 
@@ -159,3 +165,47 @@ def test_build_remotion_props_cinema_3d_mode(tmp_path: Path) -> None:
     assert props["showSubtitles"] is True
     assert props["turns"][0]["mouthKeyframes"] == []
     assert props["turns"][0]["words"] == [{"word": "Olha", "startMs": 0, "endMs": 400}]
+
+
+def test_veo_job_queue_lifecycle(tmp_path: Path) -> None:
+    """Valida fila atômica `QUEUED -> PROCESSING -> DONE / FAILED` em disco."""
+    clip = tmp_path / "00.mp4"
+    clip.write_bytes(b"mp4")
+
+    created = enqueue_veo_job(
+        episode_key="ep-queue-1",
+        clip_paths=[clip],
+        options={"include_bgm": True, "show_headline_card": False},
+        storage_root=tmp_path,
+        job_id="abc123",
+    )
+    assert created["status"] == "QUEUED"
+    assert created["job_id"] == "abc123"
+    assert read_veo_job("missing", storage_root=tmp_path) is None
+
+    queued = list_queued_veo_jobs(storage_root=tmp_path)
+    assert len(queued) == 1
+    assert queued[0]["episode_key"] == "ep-queue-1"
+
+    processing = update_veo_job("ep-queue-1", status="PROCESSING", storage_root=tmp_path)
+    assert processing is not None and processing["status"] == "PROCESSING"
+    assert list_queued_veo_jobs(storage_root=tmp_path) == []
+
+    done = update_veo_job(
+        "ep-queue-1",
+        status="DONE",
+        result={"duration_ms": 64000, "tiktok_monetizable": True},
+        error=None,
+        storage_root=tmp_path,
+    )
+    assert done is not None and done["status"] == "DONE"
+    assert done["result"]["tiktok_monetizable"] is True
+
+    failed = update_veo_job(
+        "ep-queue-1",
+        status="FAILED",
+        error="ffmpeg exit 1",
+        storage_root=tmp_path,
+    )
+    assert failed is not None and failed["status"] == "FAILED"
+    assert failed["error"] == "ffmpeg exit 1"
