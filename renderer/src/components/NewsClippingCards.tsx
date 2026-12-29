@@ -52,7 +52,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
     <div
       style={{
         position: "absolute",
-        top: 94,
+        top: 68,
         left: 56,
         right: 56,
         zIndex: 25,
@@ -61,7 +61,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
         backgroundColor: "#FFFFFF",
         border: "1px solid rgba(15, 23, 42, 0.12)",
         borderRadius: 22,
-        padding: "16px 22px 18px",
+        padding: "12px 18px 14px",
         boxShadow:
           "0 28px 60px rgba(15, 23, 42, 0.18), 0 6px 16px rgba(15, 23, 42, 0.08)",
         fontFamily: FONT_STACKS.primary,
@@ -152,7 +152,7 @@ export const HeroNewsClipping: React.FC<HeroNewsClippingProps> = ({
       {/* Manchete com marca-texto amarelo animado */}
       <div
         style={{
-          fontSize: 30,
+          fontSize: 27,
           fontWeight: 900,
           lineHeight: 1.2,
           color: "#0F172A",
@@ -195,7 +195,7 @@ export const PinnedNewsBanner: React.FC<BaseNewsCardProps> = ({
     <div
       style={{
         position: "absolute",
-        top: 108,
+        top: 72,
         left: 52,
         right: 52,
         zIndex: 25,
@@ -207,7 +207,7 @@ export const PinnedNewsBanner: React.FC<BaseNewsCardProps> = ({
         backgroundColor: "#FFFFFF",
         border: "1px solid rgba(15, 23, 42, 0.12)",
         borderRadius: 20,
-        padding: "16px 20px",
+        padding: "12px 18px",
         boxShadow: "0 18px 40px rgba(15, 23, 42, 0.14)",
         fontFamily: FONT_STACKS.primary,
         pointerEvents: "none",

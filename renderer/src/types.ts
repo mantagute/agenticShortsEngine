@@ -78,6 +78,8 @@ export type TurnProp = {
   mouthKeyframes: MouthKeyframeProp[];
   /** Palavras deslocadas para o relógio absoluto do episódio para legendagem. */
   words: AlignedWordProp[];
+  /** Caminho relativo opcional em `public/` para clipe Veo 3 9:16 do turno. */
+  videoClipFile?: string | null;
 };
 
 /** Dados do recorte editorial de notícia real exibido no topo da composição. */
@@ -123,6 +125,16 @@ export type RenderEpisodeProps = {
   height: number;
   /** Lista ordenada de turnos sincronizados com o áudio master. */
   turns: TurnProp[];
+  /** Caminho relativo opcional em `public/` para vídeo Veo 3 já concatenado (9:16). */
+  fullVideoFile?: string | null;
+  /** Caminho relativo opcional em `public/` para imagem trio usada em fallback/cutaway. */
+  trioSceneImageFile?: string | null;
+  /** Número da parte serializada (`1` ou `2`) para selo discreto no topo direito. */
+  partNumber?: 1 | 2 | null;
+  /** Exibe ou oculta o card editorial de manchete (padrão `true`). */
+  showHeadlineCard?: boolean;
+  /** Exibe ou oculta as legendas karaokê (padrão `true`). */
+  showSubtitles?: boolean;
 };
 
 /** Identidade localizada (nome e apelido de bio) exibida no crachá da legenda. */
