@@ -47,21 +47,25 @@ def build_remotion_props(
         math.ceil((request.master_duration_ms / 1000.0) * fps),
     )
 
+    is_cinema_3d = request.full_video_path is not None
     serialized_turns: list[dict[str, Any]] = []
     for turn in request.turns:
-        raw_keyframes = extract_mouth_keyframes(
-            wav_path=turn.audio_path,
-            blink_offset_ms=turn.turn_index * BLINK_STAGGER_STEP_MS,
-        )
-        absolute_keyframes = [
-            {
-                "startMs": turn.start_ms + keyframe.start_ms,
-                "endMs": turn.start_ms + keyframe.end_ms,
-                "mouthState": keyframe.mouth_state,
-                "isBlinking": keyframe.is_blinking,
-            }
-            for keyframe in raw_keyframes
-        ]
+        if is_cinema_3d:
+            absolute_keyframes: list[dict[str, Any]] = []
+        else:
+            raw_keyframes = extract_mouth_keyframes(
+                wav_path=turn.audio_path,
+                blink_offset_ms=turn.turn_index * BLINK_STAGGER_STEP_MS,
+            )
+            absolute_keyframes = [
+                {
+                    "startMs": turn.start_ms + keyframe.start_ms,
+                    "endMs": turn.start_ms + keyframe.end_ms,
+                    "mouthState": keyframe.mouth_state,
+                    "isBlinking": keyframe.is_blinking,
+                }
+                for keyframe in raw_keyframes
+            ]
         absolute_words = [
             {
                 "word": aligned_word.word,
@@ -99,6 +103,10 @@ def build_remotion_props(
         "locale": request.locale,
         "headlineCard": request.headline_card,
         "masterAudioFile": "master.wav",
+        "fullVideoFile": "veo_full.mp4" if is_cinema_3d else None,
+        "partNumber": request.part_number,
+        "showHeadlineCard": request.show_headline_card,
+        "showSubtitles": request.show_subtitles,
         "newsCard": {
             "sourceName": request.news_source_name or "Portal",
             "sourceDomain": request.news_source_domain or "news",
@@ -123,8 +131,20 @@ def stage_public_assets(
     public_dir: Path,
     allow_placeholders: bool = True,
     news_preview_image_path: Path | None = None,
+    full_video_path: Path | None = None,
 ) -> None:
-    """Copia `master.wav`, preview de notícia e sprites para `--public-dir`."""
+    """Copia `master.wav`, preview de notícia e vídeo 3D ou sprites para `--public-dir`."""
+    public_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(master_wav_path, public_dir / "master.wav")
+    if news_preview_image_path is not None and news_preview_image_path.exists():
+        shutil.copy2(news_preview_image_path, public_dir / "news_preview.jpg")
+
+    if full_video_path is not None:
+        if not full_video_path.exists():
+            raise FileNotFoundError(f"Full Cinema 3D video not found: '{full_video_path}'.")
+        shutil.copy2(full_video_path, public_dir / "veo_full.mp4")
+        return
+
     if allow_placeholders:
         asset_pack.ensure_placeholder_pack()
     else:
@@ -134,10 +154,6 @@ def stage_public_assets(
                 f"Missing {len(missing_sprites)} sprite files in '{asset_pack.assets_root}'."
             )
 
-    public_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(master_wav_path, public_dir / "master.wav")
-    if news_preview_image_path is not None and news_preview_image_path.exists():
-        shutil.copy2(news_preview_image_path, public_dir / "news_preview.jpg")
     shutil.copytree(asset_pack.assets_root, public_dir / "sprites", dirs_exist_ok=True)
 
 class RemotionVisualRenderer:
@@ -197,6 +213,7 @@ class RemotionVisualRenderer:
                 public_dir=public_dir,
                 allow_placeholders=self.allow_placeholders,
                 news_preview_image_path=request.news_preview_image_path,
+                full_video_path=request.full_video_path,
             )
             props_file.write_text(
                 json.dumps(props_payload, ensure_ascii=False, indent=2),

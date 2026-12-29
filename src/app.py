@@ -21,6 +21,7 @@ from src.resources.episode import EpisodeResource
 from src.resources.health import HealthResource
 from src.resources.studio_auth import StudioAuthResource
 from src.resources.topic import TopicResource
+from src.resources.veo import VeoResource
 
 
 def create_app() -> FastAPI:
@@ -95,6 +96,22 @@ def create_app() -> FastAPI:
         "/episode/{episode_key}/turn/{turn_index}",
         episode_resource.on_patch_turn,
         methods=["PATCH"],
+    )
+    application.add_api_route(
+        "/episode/{episode_key}/veo-shots",
+        episode_resource.on_post_veo_shots,
+        methods=["POST"],
+    )
+    veo_resource = VeoResource()
+    application.add_api_route(
+        "/veo/episode/{episode_key}/assemble",
+        veo_resource.on_post_assemble,
+        methods=["POST"],
+    )
+    application.add_api_route(
+        "/veo/episode/{episode_key}/preview",
+        veo_resource.on_get_preview,
+        methods=["GET"],
     )
     analytics_resource = AnalyticsResource()
     application.add_api_route(

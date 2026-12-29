@@ -58,6 +58,10 @@ class RenderEpisodeRequest:
     news_published_label: str | None = None
     news_preview_image_path: Path | None = None
     speaker_display_names: dict[str, str] | None = None
+    full_video_path: Path | None = None
+    part_number: Literal[1, 2] | None = None
+    show_headline_card: bool = True
+    show_subtitles: bool = True
 
 @dataclass(frozen=True)
 class RenderedVideoResult:
