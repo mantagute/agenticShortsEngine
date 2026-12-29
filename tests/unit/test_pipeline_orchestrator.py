@@ -395,3 +395,40 @@ def test_process_pending_publications_respects_windows_fifo_and_partial_retries(
     )
     assert capped_results == []
     assert pub_ctrl_cap.published_keys == []
+
+
+def test_orchestrator_skips_veo_manual_episodes_in_script_approved(tmp_path: Path) -> None:
+    """Episódios `SCRIPT_APPROVED` em `veo_manual` não são enviados ao worker TTS/2D."""
+    audio_stub = _FailingAudioPipeline()
+    database_session = SessionLocal()
+    context = Context(request_id="test-orch-veo-skip", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        veo_ep = _seed_episode(
+            context=context,
+            status=EpisodeStatus.SCRIPT_APPROVED,
+            created_at_override=datetime(2019, 1, 1, tzinfo=UTC),
+        )
+        veo_ep.visual_renderer = "veo_manual"
+        database_session.commit()
+
+        auto_ep = _seed_episode(
+            context=context,
+            status=EpisodeStatus.SCRIPT_APPROVED,
+            created_at_override=datetime(2019, 1, 2, tzinfo=UTC),
+        )
+        auto_ep.visual_renderer = "remotion_2d"
+        database_session.commit()
+
+        orchestrator = _build_orchestrator(tmp_path, audio_pipeline=audio_stub)
+        result = orchestrator.process_next_work_item()
+
+        assert result is not None
+        assert result["episode_key"] == auto_ep.episode_key
+        assert result["episode_key"] != veo_ep.episode_key
+        database_session.refresh(veo_ep)
+        assert veo_ep.status.enumerator == EpisodeStatus.SCRIPT_APPROVED
+        assert veo_ep.lease_until is None
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()

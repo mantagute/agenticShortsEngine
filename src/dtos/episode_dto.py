@@ -29,6 +29,9 @@ class EpisodeDTO:
             "locale": episode.locale,
             "status": episode.status.enumerator,
             "headline_card": episode.headline_card,
+            "prompt_version": episode.prompt_version,
+            "visual_renderer": episode.visual_renderer,
+            "last_error": episode.last_error,
             "attempts": episode.attempts,
             "max_attempts": episode.max_attempts,
             "youtube_video_id": episode.youtube_video_id,
@@ -43,12 +46,9 @@ class EpisodeDTO:
         episode_dict = EpisodeDTO.obj_to_simplified_dict(episode)
         episode_dict["bgm_mood"] = episode.bgm_mood
         episode_dict["script_json"] = deepcopy(episode.script_json)
-        episode_dict["prompt_version"] = episode.prompt_version
         episode_dict["llm_model_id"] = episode.llm_model_id
         episode_dict["tts_provider"] = episode.tts_provider
-        episode_dict["visual_renderer"] = episode.visual_renderer
         episode_dict["render_path"] = episode.render_path
-        episode_dict["last_error"] = episode.last_error
         episode_dict["status_events"] = [
             {
                 "from_status": event.from_status.enumerator if event.from_status else None,

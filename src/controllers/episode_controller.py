@@ -5,8 +5,16 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from src.constants import (
+    PRODUCTION_TRACK_VEO_MANUAL,
+    VEO_RENDERER_LABEL,
+)
 from src.controllers.base_controller import BaseController
 from src.dtos.episode_dto import EpisodeDTO
+from src.engines.veo_prompt_compiler import (
+    compile_location_plate_prompt,
+    compile_veo_shots,
+)
 from src.errors import (
     DuplicatedEpisodeLocale,
     EpisodeNotFound,
@@ -29,6 +37,7 @@ from src.schemas.episode_schema import (
     PostEpisodeSchema,
 )
 from src.schemas.script_schema import EpisodeScriptSchema
+from src.utils.config_loader import load_engine_settings
 
 VALID_LOCALES = {"pt-BR", "en-US"}
 VALID_EPISODE_STATUSES = {
@@ -206,6 +215,19 @@ class EpisodeController(BaseController):
             review_payload.notes
             or f"HITL {review_payload.stage} review: {review_payload.decision}"
         )
+        if (
+            review_payload.stage == ReviewStage.SCRIPT
+            and review_payload.decision == EpisodeReview.APPROVED
+        ):
+            resolved_track = (
+                review_payload.production_track
+                or load_engine_settings().visual.default_track
+            )
+            episode.visual_renderer = resolved_track
+            if review_payload.notes is None:
+                transition_reason = (
+                    f"HITL SCRIPT review: APPROVED (track={resolved_track})"
+                )
         self.episode_repository.update_status(
             episode=episode,
             new_status_enumerator=target_status,
@@ -215,6 +237,52 @@ class EpisodeController(BaseController):
         review_response = EpisodeDTO.review_to_dict(review)
         self.session.commit()
         return review_response
+
+    def update_episode(
+        self,
+        episode_key: str,
+        patch_payload: PatchEpisodeSchema,
+    ) -> dict[str, Any]:
+        """Despacha operações `PATCH /episode/{episode_key}` (`REQUEUE` ou `SET_TRACK`)."""
+        if patch_payload.action == "SET_TRACK":
+            return self.set_production_track(episode_key, patch_payload)
+        return self.requeue_failed(episode_key, patch_payload)
+
+    def set_production_track(
+        self,
+        episode_key: str,
+        patch_payload: PatchEpisodeSchema,
+    ) -> dict[str, Any]:
+        """Alterna a trilha visual (`veo_manual` / `remotion_2d`) sem perder o roteiro."""
+        episode = self._get_episode_or_raise(episode_key)
+        current_status = episode.status.enumerator
+
+        if current_status in FINAL_EPISODE_STATUSES:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Episode '{episode_key}' is in final status '{current_status}' "
+                    "and cannot switch production track."
+                ),
+                translation=(
+                    f"O episódio '{episode_key}' está em estado final ({current_status}) "
+                    "e não pode trocar de trilha."
+                ),
+            )
+
+        episode.visual_renderer = patch_payload.production_track
+        episode.lease_until = None
+        self.episode_repository.update_status(
+            episode=episode,
+            new_status_enumerator=current_status,
+            reason=(
+                f"Track switched to {patch_payload.production_track}: "
+                f"{patch_payload.reason}"
+            ),
+            actor=patch_payload.actor,
+        )
+        episode_response = EpisodeDTO.obj_to_dict(episode)
+        self.session.commit()
+        return episode_response
 
     def requeue_failed(
         self,
@@ -295,6 +363,15 @@ class EpisodeController(BaseController):
                 translation="A edição do turno viola os limites de palavras ou ritmo do roteiro.",
             ) from validation_error
 
+        validated_script.veo_location_prompt = compile_location_plate_prompt(
+            validated_script,
+            episode.locale,
+        )
+        validated_script.veo_shots = compile_veo_shots(
+            validated_script,
+            episode.locale,
+        )
+
         updated_turn = validated_script.turns[turn_index]
         episode.script_json = validated_script.model_dump()
         turn_asset = self.turn_asset_repository.sync_turn_metadata(
@@ -306,6 +383,8 @@ class EpisodeController(BaseController):
         )
 
         if current_status in POST_SCRIPT_MEDIA_STATUSES:
+            if episode.visual_renderer == VEO_RENDERER_LABEL:
+                episode.visual_renderer = PRODUCTION_TRACK_VEO_MANUAL
             self.episode_repository.update_status(
                 episode=episode,
                 new_status_enumerator=EpisodeStatus.SCRIPT_APPROVED,

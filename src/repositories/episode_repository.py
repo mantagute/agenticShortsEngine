@@ -147,21 +147,32 @@ class EpisodeRepository:
         self,
         eligible_statuses: tuple[str, ...],
         lease_minutes: int = 10,
+        excluded_visual_renderers: tuple[str, ...] = (),
     ) -> Episode | None:
         """Trava atomicamente o próximo episódio elegível para o Pipeline Worker.
 
         Usa `FOR UPDATE OF episode SKIP LOCKED` para impedir que dois workers
         concorrentes capturem o mesmo episódio sem bloquear a tabela de status.
+        Episódios com `visual_renderer` em `excluded_visual_renderers` (como
+        `veo_manual`) são preservados fora da fila automática de TTS/2D.
         """
         current_utc = datetime.now(UTC)
+        filters = [
+            EpisodeStatus.enumerator.in_(eligible_statuses),
+            or_(Episode.lease_until.is_(None), Episode.lease_until < current_utc),
+            Episode.attempts < Episode.max_attempts,
+        ]
+        if excluded_visual_renderers:
+            filters.append(
+                or_(
+                    Episode.visual_renderer.is_(None),
+                    Episode.visual_renderer.notin_(excluded_visual_renderers),
+                )
+            )
         statement = (
             select(Episode)
             .join(Episode.status)
-            .where(
-                EpisodeStatus.enumerator.in_(eligible_statuses),
-                or_(Episode.lease_until.is_(None), Episode.lease_until < current_utc),
-                Episode.attempts < Episode.max_attempts,
-            )
+            .where(*filters)
             .order_by(Episode.created_at.asc())
             .with_for_update(of=Episode, skip_locked=True)
             .limit(1)

@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from src.constants import ProductionTrack
 from src.schemas.script_schema import EmotionId, ReactionCutawaySchema, SfxId
 
 
@@ -15,6 +16,7 @@ class PostEpisodeSchema(BaseModel):
     topic_key: str = Field(..., pattern=r"^[0-9a-f-]{36}$")
     locale: Literal["pt-BR", "en-US"]
 
+
 class PostEpisodeReviewSchema(BaseModel):
     """Contrato de entrada do `POST /episode/{episode_key}/review` (HITL 1 e 2)."""
 
@@ -24,15 +26,27 @@ class PostEpisodeReviewSchema(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
     reviewer: str = Field(..., min_length=2, max_length=64)
     notes: str | None = Field(default=None, max_length=500)
+    production_track: ProductionTrack | None = None
+
 
 class PatchEpisodeSchema(BaseModel):
-    """Contrato de entrada do `PATCH /episode/{episode_key}` (retomada de `FAILED`)."""
+    """Contrato de entrada do `PATCH /episode/{episode_key}` (`REQUEUE` ou `SET_TRACK`)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["REQUEUE"]
+    action: Literal["REQUEUE", "SET_TRACK"]
     reason: str = Field(..., min_length=5, max_length=255)
     actor: str = Field(..., min_length=2, max_length=64)
+    production_track: ProductionTrack | None = None
+
+    @model_validator(mode="after")
+    def validate_track_for_action(self) -> "PatchEpisodeSchema":
+        """Exige `production_track` em `SET_TRACK` e proíbe em `REQUEUE`."""
+        if self.action == "SET_TRACK" and self.production_track is None:
+            raise ValueError("production_track is required when action is 'SET_TRACK'.")
+        if self.action == "REQUEUE" and self.production_track is not None:
+            raise ValueError("production_track is not allowed when action is 'REQUEUE'.")
+        return self
 
 class PatchEpisodeTurnSchema(BaseModel):
     """Contrato de entrada do `PATCH /episode/{episode_key}/turn/{turn_index}`."""

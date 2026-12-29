@@ -7,6 +7,9 @@ cadence:
 hitl:
   mode: script_and_video    # script_and_video | video_only | auto
 
+visual:
+  default_track: veo_manual  # veo_manual | remotion_2d (futuro: veo_api)
+
 finops:
   daily_budget_cap_micros: 0
   monthly_budget_cap_micros: 0   

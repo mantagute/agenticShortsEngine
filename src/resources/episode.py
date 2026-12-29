@@ -76,9 +76,9 @@ class EpisodeResource:
         episode_key: str,
         payload: PatchEpisodeSchema,
     ) -> JSONResponse:
-        """Processa `PATCH /episode/{episode_key}` para retomada de `FAILED`."""
+        """Processa `PATCH /episode/{episode_key}` (`REQUEUE` ou `SET_TRACK`)."""
         controller = EpisodeController()
-        episode_response = controller.requeue_failed(episode_key, payload)
+        episode_response = controller.update_episode(episode_key, payload)
         return JSONResponse(
             content=episode_response,
             status_code=status.HTTP_200_OK,

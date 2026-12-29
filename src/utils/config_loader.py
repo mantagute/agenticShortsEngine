@@ -57,6 +57,14 @@ class LLMChainEntry(BaseModel):
     model_id: str = Field(..., min_length=2, max_length=128)
     free_tier: bool = True
 
+class VisualConfig(BaseModel):
+    """Política de trilha visual padrão aplicada na aprovação do roteiro."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default_track: Literal["veo_manual", "remotion_2d"] = "veo_manual"
+
+
 class EngineSettingsConfig(BaseModel):
     """Espelho validado de `config/settings.yaml`."""
 
@@ -64,6 +72,7 @@ class EngineSettingsConfig(BaseModel):
 
     cadence: CadenceConfig
     hitl: HitlConfig
+    visual: VisualConfig = Field(default_factory=VisualConfig)
     finops: FinOpsConfig
     circuit_breaker: CircuitBreakerConfig
     llm_chain: list[LLMChainEntry] = Field(..., min_length=1)

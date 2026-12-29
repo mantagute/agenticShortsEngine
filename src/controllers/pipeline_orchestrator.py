@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from src.constants import PRODUCTION_TRACK_VEO_MANUAL
 from src.controllers.audio_pipeline_controller import AudioPipelineController
 from src.controllers.base_controller import BaseController
 from src.controllers.curator_controller import CuratorController
@@ -102,6 +103,7 @@ class PipelineOrchestrator(BaseController):
         episode = self.episode_repository.acquire_next_lease(
             eligible_statuses=WORKER_ELIGIBLE_STATUSES,
             lease_minutes=self.lease_minutes,
+            excluded_visual_renderers=(PRODUCTION_TRACK_VEO_MANUAL,),
         )
         if episode is None:
             return None
