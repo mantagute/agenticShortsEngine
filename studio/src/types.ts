@@ -331,6 +331,43 @@ export type VeoAssembleResponse = {
 /** Estado da fila assíncrona de montagem Veo no worker. */
 export type VeoJobStatus = "IDLE" | "QUEUED" | "PROCESSING" | "DONE" | "FAILED";
 
+/** Trilha de produção visual selecionada na aprovação do roteiro. */
+export type ProductionTrack = "veo_manual" | "remotion_2d";
+
+/** Metadados de um clipe MP4 persistido por slot em `veo_slots/`. */
+export type VeoSlotItem = {
+  /** Índice 0-based do shot/turno correspondente. */
+  shot_index: number;
+  /** Nome original do arquivo enviado pelo operador. */
+  original_filename: string;
+  /** Tamanho do arquivo em bytes. */
+  size_bytes: number;
+  /** Duração real medida em ms (ou `null` se não pôde ser lida). */
+  duration_ms: number | null;
+  /** Timestamp ISO-8601 do último upload deste slot. */
+  uploaded_at: string | null;
+  /** URL relativa para preview inline do clipe persistido. */
+  preview_url: string;
+};
+
+/** Resumo de preenchimento e duração real dos slots Veo do episódio. */
+export type VeoSlotsSummary = {
+  /** Identificador público UUIDv4 do episódio. */
+  episode_key: string;
+  /** Quantidade esperada de shots segundo o roteiro. */
+  expected_shots: number;
+  /** Quantidade de slots já enviados e presentes em disco. */
+  uploaded_count: number;
+  /** Soma das durações reais conhecidas em ms. */
+  total_duration_ms: number;
+  /** Indica se a duração somada atinge >= 60s (monetização TikTok). */
+  tiktok_monetizable: boolean;
+  /** Índices 0-based ainda sem clipe enviado. */
+  missing_shot_indices: number[];
+  /** Slots presentes em disco ordenados por `shot_index`. */
+  slots: VeoSlotItem[];
+};
+
 /** Resposta de `POST /veo/episode/{key}/assemble` e `GET /veo/episode/{key}/status`. */
 export type VeoJobStatusResponse = {
   /** ID curto do job na fila (ausente quando `IDLE`). */

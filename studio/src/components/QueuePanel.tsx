@@ -32,6 +32,8 @@ export type QueuePanelProps = {
   onSelectEpisode: (episodeKey: string) => void;
   /** Callback para re-enfileirar um episódio em `FAILED`. */
   onRequeue: (episodeKey: string) => Promise<void>;
+  /** Callback opcional para abrir o episódio diretamente no Veo Studio. */
+  onOpenInVeo?: (episodeKey: string) => void;
 };
 
 /** Tabela operacional da fila de produção com filtro por status e requeue. */
@@ -40,6 +42,7 @@ export function QueuePanel({
   loading,
   onSelectEpisode,
   onRequeue,
+  onOpenInVeo,
 }: QueuePanelProps) {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [requeueingKey, setRequeueingKey] = useState<string | null>(null);
@@ -102,16 +105,42 @@ export function QueuePanel({
                 return (
                   <tr key={ep.episode_key}>
                     <td>
-                      <span
-                        className="badge"
-                        style={{
-                          color: stColor,
-                          borderColor: stColor,
-                          background: `${stColor}1a`,
-                        }}
-                      >
-                        {ep.status}
-                      </span>
+                      <div className="link-row">
+                        <span
+                          className="badge"
+                          style={{
+                            color: stColor,
+                            borderColor: stColor,
+                            background: `${stColor}1a`,
+                          }}
+                        >
+                          {ep.status}
+                        </span>
+                        {ep.visual_renderer === "veo_manual" && (
+                          <span
+                            className="badge"
+                            style={{
+                              color: STUDIO_COLORS.accent,
+                              borderColor: STUDIO_COLORS.accent,
+                              background: `${STUDIO_COLORS.accent}1a`,
+                            }}
+                          >
+                            VEO
+                          </span>
+                        )}
+                        {ep.visual_renderer === "veo_remotion_cinema_3d" && (
+                          <span
+                            className="badge"
+                            style={{
+                              color: STUDIO_COLORS.success,
+                              borderColor: STUDIO_COLORS.success,
+                              background: `${STUDIO_COLORS.success}1a`,
+                            }}
+                          >
+                            VEO 3D
+                          </span>
+                        )}
+                      </div>
                       {ep.attempts > 0 && (
                         <div className="mono">attempts: {ep.attempts}</div>
                       )}
@@ -159,25 +188,41 @@ export function QueuePanel({
                     <td className="mono">{formatUsd(ep.total_cost_usd)}</td>
                     <td className="mono">{formatTimestamp(ep.updated_at)}</td>
                     <td>
-                      {ep.status === "FAILED" ? (
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          disabled={requeueingKey === ep.episode_key}
-                          onClick={() => handleRequeueClick(ep.episode_key)}
-                        >
-                          <RotateCcw size={14} />
-                          {requeueingKey === ep.episode_key ? "..." : "Requeue"}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => onSelectEpisode(ep.episode_key)}
-                        >
-                          X-Ray
-                        </button>
-                      )}
+                      <div className="link-row">
+                        {ep.status === "FAILED" ? (
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            disabled={requeueingKey === ep.episode_key}
+                            onClick={() => handleRequeueClick(ep.episode_key)}
+                          >
+                            <RotateCcw size={14} />
+                            {requeueingKey === ep.episode_key ? "..." : "Requeue"}
+                          </button>
+                        ) : (
+                          <>
+                            {onOpenInVeo &&
+                              ((ep.status === "SCRIPT_APPROVED" &&
+                                ep.visual_renderer === "veo_manual") ||
+                                ep.status === "SCRIPTED") && (
+                                <button
+                                  type="button"
+                                  className="btn btn-active"
+                                  onClick={() => onOpenInVeo(ep.episode_key)}
+                                >
+                                  Veo Studio
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => onSelectEpisode(ep.episode_key)}
+                            >
+                              X-Ray
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

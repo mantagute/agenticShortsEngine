@@ -58,6 +58,7 @@ export default function App() {
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
   const [selectedEpisode, setSelectedEpisode] = useState<EpisodeAnalytics | null>(null);
+  const [veoEpisodeKey, setVeoEpisodeKey] = useState<string | null>(null);
 
   const loadDashboardData = useCallback(async (targetLocale: LocaleFilter) => {
     setLoading(true);
@@ -269,6 +270,10 @@ export default function App() {
           loading={loading}
           onSelectEpisode={(key) => void handleSelectEpisode(key)}
           onRequeue={handleRequeue}
+          onOpenInVeo={(key) => {
+            setVeoEpisodeKey(key);
+            setTab("veo");
+          }}
         />
       )}
 
@@ -281,7 +286,9 @@ export default function App() {
 
       {tab === "veo" && (
         <VeoStudioPanel
+          key={veoEpisodeKey ?? "default"}
           episodes={episodes}
+          initialEpisodeKey={veoEpisodeKey}
           onAssembled={() => loadDashboardData(locale)}
         />
       )}

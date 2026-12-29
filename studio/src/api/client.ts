@@ -13,7 +13,9 @@ import type {
   EpisodeItem,
   ImportMetricsPayload,
   LocaleFilter,
+  ProductionTrack,
   VeoJobStatusResponse,
+  VeoSlotsSummary,
 } from "../types";
 
 /** Erro tipado preservando `status`, `code` e mensagem amigável da API. */
@@ -191,6 +193,71 @@ export function getVeoJobStatus(episodeKey: string): Promise<VeoJobStatusRespons
 export function retryVeoJob(episodeKey: string): Promise<VeoJobStatusResponse> {
   return apiFetch<VeoJobStatusResponse>(`/veo/episode/${episodeKey}/retry`, {
     method: "POST",
+  });
+}
+
+/** Alterna a trilha visual (`veo_manual` / `remotion_2d`) via `PATCH /episode/{key}`. */
+export function setEpisodeProductionTrack(
+  episodeKey: string,
+  productionTrack: ProductionTrack
+): Promise<EpisodeDetail> {
+  return apiFetch<EpisodeDetail>(`/episode/${episodeKey}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      action: "SET_TRACK",
+      production_track: productionTrack,
+      reason: "Track switched from Studio Web",
+      actor: "studio_web",
+    }),
+  });
+}
+
+/** Lista slots persistidos e duração real somada via `GET /veo/episode/{key}/slots`. */
+export function getVeoSlots(episodeKey: string): Promise<VeoSlotsSummary> {
+  return apiFetch<VeoSlotsSummary>(`/veo/episode/${episodeKey}/slots`);
+}
+
+/** Salva ou substitui o clipe MP4 de um slot específico (`PUT .../slots/{shotIndex}`). */
+export async function uploadVeoSlot(
+  episodeKey: string,
+  shotIndex: number,
+  file: File
+): Promise<VeoSlotsSummary> {
+  const formData = new FormData();
+  formData.append("clip", file);
+  const response = await fetch(`/veo/episode/${episodeKey}/slots/${shotIndex}`, {
+    method: "PUT",
+    credentials: "same-origin",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    let message = `Request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as {
+        code?: string;
+        translation?: string;
+        description?: string;
+      };
+      code = payload.code ?? code;
+      message = payload.translation ?? payload.description ?? message;
+    } catch {
+      // Mantém a mensagem padrão caso a resposta não seja JSON.
+    }
+    throw new StudioApiError(response.status, code, message);
+  }
+
+  return (await response.json()) as VeoSlotsSummary;
+}
+
+/** Remove um slot persistido via `DELETE /veo/episode/{key}/slots/{shotIndex}`. */
+export function deleteVeoSlot(
+  episodeKey: string,
+  shotIndex: number
+): Promise<VeoSlotsSummary> {
+  return apiFetch<VeoSlotsSummary>(`/veo/episode/${episodeKey}/slots/${shotIndex}`, {
+    method: "DELETE",
   });
 }
 
