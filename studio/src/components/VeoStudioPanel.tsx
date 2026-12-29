@@ -15,6 +15,7 @@ import {
   Clapperboard,
   Copy,
   Download,
+  RotateCcw,
   Sparkles,
   Trash2,
   Upload,
@@ -25,6 +26,7 @@ import {
   generateEpisodeVeoShots,
   getEpisodeDetail,
   getVeoJobStatus,
+  retryVeoJob,
 } from "../api/client";
 import type {
   EpisodeDetail,
@@ -83,12 +85,13 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
   const [bgmMood, setBgmMood] = useState("studio_groove");
   const [partNumber, setPartNumber] = useState("");
   const [includeBgm, setIncludeBgm] = useState(true);
-  const [showHeadlineCard, setShowHeadlineCard] = useState(false);
+  const [showHeadlineCard, setShowHeadlineCard] = useState(true);
   const [showSubtitles, setShowSubtitles] = useState(true);
   const [autoTrimSilence, setAutoTrimSilence] = useState(true);
   const [submitForApproval, setSubmitForApproval] = useState(true);
 
   const [assembling, setAssembling] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [jobStatus, setJobStatus] = useState<VeoJobStatusResponse | null>(null);
   const [assembleResult, setAssembleResult] = useState<VeoAssembleResponse | null>(null);
   const [previewTimestamp, setPreviewTimestamp] = useState<number>(0);
@@ -256,6 +259,24 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
 
   function removeClip(index: number): void {
     setClips((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  async function handleRetryJob(): Promise<void> {
+    if (!effectiveKey) {
+      return;
+    }
+    setRetrying(true);
+    setError(null);
+    try {
+      const next = await retryVeoJob(effectiveKey);
+      setJobStatus(next);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao reenfileirar o job Veo."
+      );
+    } finally {
+      setRetrying(false);
+    }
   }
 
   async function handleAssemble(): Promise<void> {
@@ -608,6 +629,22 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
                     : "Na fila do worker — renderizando Cinema 3D em background..."}
                 </span>
               </div>
+            </div>
+          )}
+
+          {activeJobStatus === "FAILED" && (
+            <div className={styles.previewWrap}>
+              <button
+                type="button"
+                className={`btn ${styles.submitBtn}`}
+                disabled={retrying}
+                onClick={() => void handleRetryJob()}
+              >
+                <RotateCcw size={15} />
+                {retrying
+                  ? "Reenfileirando..."
+                  : "Tentar novamente (sem reenviar clipes)"}
+              </button>
             </div>
           )}
 

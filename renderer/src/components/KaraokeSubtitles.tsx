@@ -122,7 +122,7 @@ export const KaraokeSubtitles: React.FC<KaraokeSubtitlesProps> = ({
           display: "flex",
           flexWrap: "wrap",
           justifyContent: "center",
-          gap: "8px 22px",
+          gap: "8px 30px",
           textAlign: "center",
         }}
       >

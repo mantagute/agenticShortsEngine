@@ -18,6 +18,17 @@ from src.schemas.script_schema import (
 
 ALL_CAST: tuple[SpeakerId, ...] = ("intelectual", "ira", "caotico")
 
+SILENT_LISTENER_POSTURES: tuple[str, ...] = (
+    "leaning slightly forward with relaxed hands, listening intently with eyes and eyebrows, "
+    "mouth closed",
+    "hands relaxed at their sides, tilting their head skeptically and reacting only with eyes "
+    "and eyebrows, mouth closed",
+    "resting one hand thoughtfully near their chin, watching in quiet disbelief with mouth "
+    "closed",
+    "shoulders angled naturally toward the speaker, reacting subtly with raised eyebrows and "
+    "mouth closed",
+)
+
 DEFAULT_SHARED_LOCATIONS: dict[str, str] = {
     "pt-BR": (
         "Everyday Brazilian neighborhood supermarket beverage aisle under bright fluorescent "
@@ -295,10 +306,9 @@ def compile_veo_shots(
         )
         if has_listener:
             listener = bible[ingredients[1]]
+            posture = SILENT_LISTENER_POSTURES[idx % len(SILENT_LISTENER_POSTURES)]
             blocking += (
-                f" On the right, {listener.display_name} ({listener.visual_traits}) "
-                "stands still with arms crossed, reacting only with eyes and eyebrows, "
-                "mouth closed."
+                f" On the right, {listener.display_name} ({listener.visual_traits}) {posture}."
             )
 
         context = (

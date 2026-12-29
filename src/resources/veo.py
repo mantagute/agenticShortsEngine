@@ -10,7 +10,7 @@ from fastapi import File, Form, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 
 from src.database import get_current_context
-from src.engines.veo_job_queue import enqueue_veo_job, read_veo_job
+from src.engines.veo_job_queue import enqueue_veo_job, read_veo_job, update_veo_job
 from src.errors import EpisodeNotFound, InvalidEpisodeTransition
 from src.repositories.episode_repository import EpisodeRepository
 
@@ -164,6 +164,53 @@ class VeoResource:
                 "error": manifest.get("error"),
             },
             status_code=status.HTTP_200_OK,
+        )
+
+    def on_post_retry(self, episode_key: str) -> JSONResponse:
+        """Reenfileira um job Veo `FAILED` reaproveitando os clipes já salvos em disco."""
+        if not SAFE_EPISODE_KEY_RE.fullmatch(episode_key):
+            raise EpisodeNotFound(
+                description=f"Invalid episode key '{episode_key}'.",
+                translation="Chave de episódio inválida.",
+            )
+
+        manifest = read_veo_job(episode_key, storage_root=DEFAULT_STORAGE_ROOT)
+        if manifest is None:
+            raise EpisodeNotFound(
+                description=f"No Veo job found for '{episode_key}'.",
+                translation=f"Nenhum job Veo encontrado para '{episode_key}'.",
+            )
+        if manifest.get("status") != "FAILED":
+            raise InvalidEpisodeTransition(
+                description="Only FAILED jobs can be retried.",
+                translation="Apenas jobs com status FAILED podem ser reenfileirados.",
+            )
+
+        clip_paths = [Path(str(path_str)) for path_str in manifest.get("clip_paths", [])]
+        if not clip_paths or any(not clip_path.is_file() for clip_path in clip_paths):
+            raise InvalidEpisodeTransition(
+                description="Uploaded clips are no longer on disk; please re-upload.",
+                translation="Os clipes enviados não estão mais no disco; reenvie os arquivos.",
+            )
+
+        updated = update_veo_job(
+            episode_key,
+            status="QUEUED",
+            error=None,
+            storage_root=DEFAULT_STORAGE_ROOT,
+        )
+        return JSONResponse(
+            content={
+                "job_id": updated.get("job_id") if updated else manifest.get("job_id"),
+                "episode_key": episode_key,
+                "status": "QUEUED",
+                "clips_count": (
+                    updated.get("clips_count") if updated else manifest.get("clips_count")
+                ),
+                "result": None,
+                "error": None,
+            },
+            status_code=status.HTTP_202_ACCEPTED,
         )
 
     def on_get_preview(self, episode_key: str) -> FileResponse:

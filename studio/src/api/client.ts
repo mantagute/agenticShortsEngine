@@ -187,3 +187,10 @@ export function getVeoJobStatus(episodeKey: string): Promise<VeoJobStatusRespons
   return apiFetch<VeoJobStatusResponse>(`/veo/episode/${episodeKey}/status`);
 }
 
+/** Reenfileira um job Veo `FAILED` sem reenviar os clipes já salvos em disco. */
+export function retryVeoJob(episodeKey: string): Promise<VeoJobStatusResponse> {
+  return apiFetch<VeoJobStatusResponse>(`/veo/episode/${episodeKey}/retry`, {
+    method: "POST",
+  });
+}
+

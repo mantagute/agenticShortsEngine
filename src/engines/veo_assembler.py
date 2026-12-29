@@ -105,19 +105,35 @@ def normalize_veo_clip(
         raise FileNotFoundError(f"Veo clip not found: '{input_mp4}'.")
 
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
+    raw_duration_ms = probe_video_duration_ms(input_mp4)
+    should_trim = trim_end_ms is not None and trim_end_ms > MIN_TRIM_END_MS
+    effective_ms = (
+        min(raw_duration_ms, trim_end_ms)
+        if should_trim and trim_end_ms
+        else raw_duration_ms
+    )
+    fade_s = 0.02
+    fade_out_start = max(0.0, (effective_ms / 1000.0) - fade_s)
+    audio_filter = (
+        f"afade=t=in:st=0:d={fade_s:.3f},"
+        f"afade=t=out:st={fade_out_start:.3f}:d={fade_s:.3f}"
+    )
+
     video_filter = (
         f"scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=increase,"
         f"crop={TARGET_WIDTH}:{TARGET_HEIGHT},fps={TARGET_FPS},setsar=1"
     )
 
     command: list[str] = ["ffmpeg", "-y", "-i", str(input_mp4)]
-    if trim_end_ms is not None and trim_end_ms > MIN_TRIM_END_MS:
+    if should_trim and trim_end_ms is not None:
         command.extend(["-t", f"{trim_end_ms / 1000.0:.3f}"])
 
     command.extend(
         [
             "-vf",
             video_filter,
+            "-af",
+            audio_filter,
             "-c:v",
             "libx264",
             "-preset",
