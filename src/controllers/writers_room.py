@@ -27,7 +27,7 @@ from src.utils.config_loader import (
     load_personas,
 )
 
-PROMPT_VERSION = "writers_room_v4.4"
+PROMPT_VERSION = "writers_room_v4.5"
 MAX_VALIDATION_RETRIES = 3
 MAX_HEADLINE_CARD_CHARS = 76
 PT_BR_FORBIDDEN_CALQUES: tuple[str, ...] = (
@@ -234,9 +234,11 @@ class WritersRoomController(BaseController):
             "shortcut (always keeping Turn 1 grounded in what Turn 0 actually said).\n"
             "2. play_it_straight_angle: how intelectual genuinely believes and defends the "
             "corporate/market spin with a straight face (never admitting wrongdoing).\n"
-            "3. relay_chain: ordered list of 8-9 beats where EACH beat explicitly states the "
-            "exact word or claim from the PREVIOUS turn that it echoes, complements, twists, "
-            "or mocks (Yes, And / callback relay — zero random side-topics).\n"
+            "3. relay_chain: ordered list of 8-9 beats where EACH beat explicitly states "
+            "how it escalates, challenges, or twists the MEANING of the previous turn with "
+            "a FRESH angle (NEVER parroting/repeating the previous speaker's phrase). Ensure "
+            "all 3 speakers (intelectual, ira, caotico) enter by Turn 3 so caotico does not "
+            "sit silent for half the episode.\n"
             "4. mid_tease_hook: where ONE playful teasing nickname lands mid-conversation "
             "attached directly to the point being argued.\n"
             "5. callback_blackout: MUST be a funny, laugh-out-loud comedic punchline that "
@@ -270,10 +272,13 @@ class WritersRoomController(BaseController):
             "language as 3 witty friends actually LISTENING to each other at a table — NOT "
             "8 isolated tweets. All 3 speakers (intelectual, ira, caotico) must speak.\n"
             "HARD COMEDY & CONTINUITY RULES:\n"
-            "1. CONVERSATIONAL RELAY: Every turn i >= 1 MUST directly reply to, quote/twist, "
-            "complement, or mock a concrete word or claim from turn i - 1. NEVER drop unrelated "
-            "side-topics (like random bills/taxes nobody brought up) and NEVER ignore what the "
-            "previous speaker just said.\n"
+            "1. CONVERSATIONAL RELAY: Every turn i >= 1 MUST react to the MEANING or "
+            "implication of turn i - 1 with a fresh escalation, counter-example, or absurd "
+            "twist — NEVER parrot or start a turn by repeating a phrase from turn i - 1 "
+            "(e.g. ban 'Friction removal?', 'Scale my mindset?', 'Intermittent fasting...'). "
+            "Bring all 3 speakers into turns 0-3. NEVER drop unrelated side-topics (like "
+            "random bills/taxes nobody brought up) and NEVER ignore what the previous speaker "
+            "just said.\n"
             "2. PLAY IT STRAIGHT: intelectual MUST genuinely believe their corporate/market "
             "spin — NEVER break character by calling their own side 'sem ética', 'unethical', "
             "or a 'scam'. The comedy comes from their straight-faced confidence.\n"
@@ -383,8 +388,10 @@ class WritersRoomController(BaseController):
             "broken English-in-Portuguese calques like 'o shopping capabilities', no repeating "
             "crutch words like 'boleto').\n"
             "10. Conversational Continuity & Character Integrity: audit EVERY adjacent pair "
-            "(turn[i-1], turn[i]) to confirm turn[i] directly echoes, complements, twists, "
-            "or mocks a concrete word or claim ACTUALLY spoken in turn[i-1]. Catch and fix "
+            "(turn[i-1], turn[i]) to confirm turn[i] directly advances or clashes with the "
+            "MEANING of turn[i-1] WITHOUT parroting/repeating phrases from turn[i-1] (rewrite "
+            "any turn that opens by echoing the previous speaker's words, and ensure all 3 "
+            "cast members appear within turns 0-3). Catch and fix "
             "phantom [0]->[1] accusations (where turn[1] attacks a spin turn[0] never made), "
             "any isolated tweet-like non-sequitur, any broken-persona line (e.g. intelectual "
             "admitting their own side is 'sem ética' / 'unethical' / 'scam'), and any `caotico` "
@@ -515,6 +522,10 @@ class WritersRoomController(BaseController):
                 f"Heavy profanity in opening turns (0-1) hurts monetization: "
                 f"{opening_profanity}. Rewrite turns 0-1 with sharp irony instead."
             )
+
+        parroting_errors = script.find_adjacent_parroting_violations()
+        if parroting_errors:
+            return "; ".join(parroting_errors)
 
         if display_names_by_speaker and roast_nicknames_by_speaker:
             self_ref_errors = script.find_self_reference_violations(

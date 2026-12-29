@@ -20,6 +20,45 @@ MAX_TOTAL_WORDS = 160
 MAX_WORDS_PER_TURN = 22
 MIN_ACTIVE_INTERRUPTIONS = 2
 MAX_ROAST_NICKNAMES_PER_EPISODE = 2
+PARROT_STOPWORDS = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "of",
+        "to",
+        "in",
+        "is",
+        "are",
+        "for",
+        "that",
+        "this",
+        "on",
+        "at",
+        "it",
+        "my",
+        "your",
+        "o",
+        "os",
+        "as",
+        "de",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "em",
+        "no",
+        "na",
+        "que",
+        "e",
+        "um",
+        "uma",
+        "para",
+        "por",
+        "com",
+        "se",
+    }
+)
 OPENING_PROFANITY_BLACKLIST = (
     "caralho",
     "porra",
@@ -39,6 +78,16 @@ def _contains_phrase(text_lower: str, phrase: str) -> bool:
         return False
     pattern = rf"(?<!\w){re.escape(cleaned)}(?!\w)"
     return re.search(pattern, text_lower) is not None
+
+
+def _tokenize_words(text: str) -> list[str]:
+    """Extrai tokens alfanuméricos/acentuados em minúsculas para detecção de eco."""
+    return re.findall(r"[a-z0-9à-ÿ]+", text.lower())
+
+
+def _is_parrot_content_word(word: str) -> bool:
+    """Identifica palavras de conteúdo (>=4 chars e fora das stopwords)."""
+    return len(word) >= 4 and word not in PARROT_STOPWORDS
 
 
 class ReactionCutawaySchema(BaseModel):
@@ -225,6 +274,56 @@ class EpisodeScriptSchema(BaseModel):
                 f"{', '.join(matched)}. Keep banter substantive and reserve at most "
                 f"1-{max_total_roasts} teasing nicknames for a mid-debate pivot hook "
                 "or the final punchline."
+            ]
+
+        return []
+
+    def find_adjacent_parroting_violations(
+        self,
+        max_allowed_echoes: int = 1,
+    ) -> list[str]:
+        """Detecta turnos adjacentes que repetem trechos literais da fala anterior."""
+        echoes: list[str] = []
+        for idx in range(1, len(self.turns)):
+            prev_tokens = _tokenize_words(self.turns[idx - 1].text)
+            curr_tokens = _tokenize_words(self.turns[idx].text)
+
+            prev_trigrams = {
+                tuple(prev_tokens[pos : pos + 3])
+                for pos in range(max(0, len(prev_tokens) - 2))
+            }
+            prev_bigrams = {
+                tuple(prev_tokens[pos : pos + 2])
+                for pos in range(max(0, len(prev_tokens) - 1))
+            }
+
+            echoed_phrase: str | None = None
+            for pos in range(max(0, len(curr_tokens) - 2)):
+                trigram = tuple(curr_tokens[pos : pos + 3])
+                content_hits = sum(1 for word in trigram if _is_parrot_content_word(word))
+                if content_hits >= 2 and trigram in prev_trigrams:
+                    echoed_phrase = " ".join(trigram)
+                    break
+
+            if echoed_phrase is None:
+                opening_tokens = curr_tokens[:5]
+                for pos in range(max(0, len(opening_tokens) - 1)):
+                    bigram = tuple(opening_tokens[pos : pos + 2])
+                    if (
+                        all(_is_parrot_content_word(word) for word in bigram)
+                        and bigram in prev_bigrams
+                    ):
+                        echoed_phrase = " ".join(bigram)
+                        break
+
+            if echoed_phrase is not None:
+                echoes.append(f"turn {idx} echoed '{echoed_phrase}' from turn {idx - 1}")
+
+        if len(echoes) > max_allowed_echoes:
+            return [
+                f"Too much adjacent parroting ({len(echoes)} > max {max_allowed_echoes}): "
+                f"{'; '.join(echoes)}. React to the MEANING with fresh phrasing instead "
+                "of repeating phrases from the previous turn."
             ]
 
         return []

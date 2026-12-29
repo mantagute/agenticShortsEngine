@@ -282,3 +282,79 @@ def test_youtube_packaging_fields_are_accepted() -> None:
 
     assert script.youtube_title == "Demitiu júnior pra IA e o Enzo chamou de eficiência"
     assert script.engagement_cta == "O Enzo tá certo ou viajou nessa? Comenta!"
+
+
+def test_adjacent_parroting_violations_are_detected() -> None:
+    """Bloqueia cadeia de turnos que começam repetindo frases da fala anterior."""
+    turns = _build_valid_turns()
+    turns[0]["text"] = (
+        "UK wages fell steeply while executives celebrate organic friction removal "
+        "across every major retail division this quarter."
+    )
+    turns[1]["text"] = (
+        "Friction removal means workers cannot afford groceries anymore and four "
+        "economists warned families will keep scaling their mindset downward."
+    )
+    turns[2]["text"] = (
+        "Scale my mindset? Steve says his empty checking account is already "
+        "practicing intermittent fasting before payday even hits."
+    )
+    turns[3]["text"] = (
+        "Intermittent fasting for your wallet proves inflation keeps outpacing "
+        "salaries for very strategic corporate efficiency reasons."
+    )
+    script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "UK wages drop while executives cheer efficiency",
+            "bgm_mood": "tense_comedic",
+            "turns": turns,
+        }
+    )
+
+    errors = script.find_adjacent_parroting_violations()
+    assert len(errors) == 1
+    assert "3 > max 1" in errors[0]
+    assert "friction removal" in errors[0]
+    assert "intermittent fasting" in errors[0]
+
+
+def test_fresh_escalating_dialogue_passes_parroting_check() -> None:
+    """Permite diálogo ágil que responde ao sentido sem ecoar trechos literais."""
+    turns = _build_valid_turns()
+    turns[0]["text"] = (
+        "Brad, retail workers just lost another raise while executives bragged on "
+        "earnings calls about leaner payroll budgets."
+    )
+    turns[1]["text"] = (
+        "River, trimming bloated compensation forces teams to get hungrier and "
+        "unlocks remarkable quarterly margin discipline across the board."
+    )
+    turns[2]["text"] = (
+        "Great news then, my bank account already went full minimalist last "
+        "Tuesday so maybe I deserve a board seat."
+    )
+    turns[3]["text"] = (
+        "Careful Steve, skipping groceries only qualifies as leadership when you "
+        "call it a wellness sabbatical from Aspen."
+    )
+    turns[4]["text"] = (
+        "Nobody in that boardroom skipped a meal since 2012 while cashiers "
+        "split ramen packs to survive rent day."
+    )
+    turns[5]["text"] = (
+        "Relax, I just monetized my roommate's leftover pasta as a subscription "
+        "snack box for our whole apartment floor."
+    )
+    turns[6]["text"] = (
+        "Brilliant hustle, though I accidentally billed my own credit card twice "
+        "and now owe myself late fees."
+    )
+    script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Executives cheer leaner payroll as raises shrink",
+            "bgm_mood": "tense_comedic",
+            "turns": turns,
+        }
+    )
+
+    assert script.find_adjacent_parroting_violations() == []
