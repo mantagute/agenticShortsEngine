@@ -22,49 +22,206 @@ export type ImportPanelProps = {
   onImported: () => Promise<void>;
 };
 
-/** Parse simples de 1 linha CSV do TikTok Studio para pré-preencher os campos. */
-function parseCsvMetricRow(rawCsv: string): Partial<{
-  views: number;
-  likes: number;
-  comments: number;
-  shares: number;
-  saves: number;
-  avgWatchSeconds: number;
-  avgViewPct: number;
-}> {
-  const lines = rawCsv
+/** Resultado estruturado do parse de CSV do TikTok Studio ou exportações similares. */
+type ParsedCsvMetrics = {
+  views?: number;
+  reach?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
+  avgWatchSeconds?: number;
+  avgViewPct?: number;
+  /** Quantidade de linhas de dados lidas (exclui cabeçalho). */
+  rowCount: number;
+  /** Quantidade de colunas de métrica reconhecidas no cabeçalho. */
+  matchedColumns: number;
+  /** Verdadeiro quando o arquivo parece uma série diária de canal (`Overview.csv`). */
+  isDailyOverview: boolean;
+};
+
+/** Divide uma linha CSV respeitando aspas RFC-4180 e escapes `""`. */
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const fields: string[] = [];
+  let current = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === delimiter && !inQuotes) {
+      fields.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
+}
+
+/** Converte valores numéricos (int, float, `%`, `s`, `mm:ss`, `,` decimal/milhar). */
+function parseMetricNumber(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "-" || trimmed === "—") {
+    return undefined;
+  }
+
+  const timeMatch = trimmed.match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
+  if (timeMatch) {
+    if (timeMatch[3] !== undefined) {
+      return Number(timeMatch[1]) * 3600 + Number(timeMatch[2]) * 60 + Number(timeMatch[3]);
+    }
+    return Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
+  }
+
+  let normalized = trimmed.replace(/\s+/g, "").replace(/%$/, "").replace(/s$/i, "");
+  const hasComma = normalized.includes(",");
+  const hasDot = normalized.includes(".");
+
+  if (hasComma && hasDot) {
+    if (normalized.lastIndexOf(",") > normalized.lastIndexOf(".")) {
+      normalized = normalized.replace(/\./g, "").replace(",", ".");
+    } else {
+      normalized = normalized.replace(/,/g, "");
+    }
+  } else if (hasComma) {
+    const commaParts = normalized.split(",");
+    if (commaParts.length === 2 && commaParts[1].length <= 2) {
+      normalized = `${commaParts[0]}.${commaParts[1]}`;
+    } else {
+      normalized = normalized.replace(/,/g, "");
+    }
+  }
+
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Parse de CSV do TikTok Studio (EN/PT-BR) com suporte a BOM, aspas e múltiplas linhas. */
+function parseCsvMetrics(rawCsv: string): ParsedCsvMetrics {
+  const cleaned = rawCsv.replace(/^\uFEFF/, "");
+  const lines = cleaned
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
+
   if (lines.length < 2) {
-    return {};
+    return { rowCount: 0, matchedColumns: 0, isDailyOverview: false };
   }
 
-  const headers = lines[0].split(",").map((h) => h.replace(/"/g, "").trim().toLowerCase());
-  const values = lines[1].split(",").map((v) => v.replace(/"/g, "").trim());
+  const headerLine = lines[0];
+  const commaCount = (headerLine.match(/,/g) ?? []).length;
+  const semiCount = (headerLine.match(/;/g) ?? []).length;
+  const delimiter = semiCount > commaCount ? ";" : ",";
 
-  const findNumber = (candidates: string[]): number | undefined => {
-    for (const key of candidates) {
-      const idx = headers.findIndex((h) => h.includes(key));
-      if (idx >= 0 && values[idx]) {
-        const cleaned = values[idx].replace(/[%\s,]/g, "");
-        const parsed = Number(cleaned);
-        if (Number.isFinite(parsed)) {
-          return parsed;
-        }
+  const headers = splitCsvLine(headerLine, delimiter).map((h) => h.toLowerCase());
+  const dataRows = lines.slice(1).map((line) => splitCsvLine(line, delimiter));
+
+  const findColumnIndex = (candidates: string[], exclude: string[] = []): number => {
+    for (const candidate of candidates) {
+      const idx = headers.findIndex(
+        (h) => h.includes(candidate) && !exclude.some((ex) => h.includes(ex))
+      );
+      if (idx >= 0) {
+        return idx;
       }
     }
-    return undefined;
+    return -1;
   };
 
+  let viewsIdx = findColumnIndex([
+    "video view",
+    "visualizações de vídeo",
+    "visualizacoes de video",
+    "total play",
+    "reproduções",
+    "reproducoes",
+  ]);
+  if (viewsIdx < 0) {
+    viewsIdx = findColumnIndex(["view", "play"], ["profile", "perfil"]);
+  }
+
+  const colMap = {
+    views: viewsIdx,
+    reach: findColumnIndex(["reached audience", "reach", "alcance", "unique viewer"]),
+    likes: findColumnIndex(["like", "curtida"]),
+    comments: findColumnIndex(["comment", "comentário", "comentario"]),
+    shares: findColumnIndex(["share", "compartilhamento"]),
+    saves: findColumnIndex(["save", "bookmark", "favorite", "salvo"]),
+    avgWatchSeconds: findColumnIndex([
+      "average watch",
+      "avg watch",
+      "watch time",
+      "tempo médio",
+      "tempo medio",
+    ]),
+    avgViewPct: findColumnIndex([
+      "watched full",
+      "completion",
+      "retention",
+      "vídeo completo",
+      "video completo",
+    ]),
+  };
+
+  const sumColumn = (idx: number): number | undefined => {
+    if (idx < 0) return undefined;
+    let total = 0;
+    let foundAny = false;
+    for (const row of dataRows) {
+      const val = row[idx] !== undefined ? parseMetricNumber(row[idx]) : undefined;
+      if (val !== undefined) {
+        total += val;
+        foundAny = true;
+      }
+    }
+    return foundAny ? Math.round(total * 100) / 100 : undefined;
+  };
+
+  const avgNonZeroColumn = (idx: number): number | undefined => {
+    if (idx < 0) return undefined;
+    let total = 0;
+    let count = 0;
+    let foundZero = false;
+    for (const row of dataRows) {
+      const val = row[idx] !== undefined ? parseMetricNumber(row[idx]) : undefined;
+      if (val === undefined) continue;
+      if (val > 0) {
+        total += val;
+        count += 1;
+      } else {
+        foundZero = true;
+      }
+    }
+    if (count > 0) {
+      return Math.round((total / count) * 100) / 100;
+    }
+    return foundZero ? 0 : undefined;
+  };
+
+  const matchedColumns = Object.values(colMap).filter((idx) => idx >= 0).length;
+  const isDailyOverview =
+    headers.some((h) => h === "date" || h === "data") && dataRows.length > 1;
+
   return {
-    views: findNumber(["view", "play"]),
-    likes: findNumber(["like"]),
-    comments: findNumber(["comment"]),
-    shares: findNumber(["share"]),
-    saves: findNumber(["save", "bookmark", "favorite"]),
-    avgWatchSeconds: findNumber(["average watch", "avg watch", "watch time"]),
-    avgViewPct: findNumber(["watched full", "completion", "retention"]),
+    views: sumColumn(colMap.views),
+    reach: sumColumn(colMap.reach),
+    likes: sumColumn(colMap.likes),
+    comments: sumColumn(colMap.comments),
+    shares: sumColumn(colMap.shares),
+    saves: sumColumn(colMap.saves),
+    avgWatchSeconds: avgNonZeroColumn(colMap.avgWatchSeconds),
+    avgViewPct: avgNonZeroColumn(colMap.avgViewPct),
+    rowCount: dataRows.length,
+    matchedColumns,
+    isDailyOverview,
   };
 }
 
@@ -94,20 +251,57 @@ export function ImportPanel({ episodes, onImported }: ImportPanelProps) {
 
   async function handleCsvUpload(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) {
       return;
     }
+
     const content = await file.text();
-    const parsed = parseCsvMetricRow(content);
+    const parsed = parseCsvMetrics(content);
+
+    if (parsed.rowCount === 0 || parsed.matchedColumns === 0) {
+      setSuccess(null);
+      setError(
+        `Could not recognize any metric columns in "${file.name}". Export a valid TikTok Studio CSV or enter the numbers manually.`
+      );
+      return;
+    }
+
     if (parsed.views !== undefined) setViews(String(parsed.views));
+    if (parsed.reach !== undefined) setReach(String(parsed.reach));
     if (parsed.likes !== undefined) setLikes(String(parsed.likes));
     if (parsed.comments !== undefined) setComments(String(parsed.comments));
     if (parsed.shares !== undefined) setShares(String(parsed.shares));
     if (parsed.saves !== undefined) setSaves(String(parsed.saves));
     if (parsed.avgWatchSeconds !== undefined) setAvgWatchSec(String(parsed.avgWatchSeconds));
     if (parsed.avgViewPct !== undefined) setAvgViewPct(String(parsed.avgViewPct));
-    setSuccess(`Pre-filled fields from "${file.name}". Review and click Save Snapshot.`);
+
+    const numericValues = [
+      parsed.views,
+      parsed.reach,
+      parsed.likes,
+      parsed.comments,
+      parsed.shares,
+      parsed.saves,
+      parsed.avgWatchSeconds,
+      parsed.avgViewPct,
+    ].filter((v): v is number => v !== undefined);
+    const allZero = numericValues.length > 0 && numericValues.every((v) => v === 0);
+
     setError(null);
+    if (allZero) {
+      setSuccess(
+        `Parsed ${parsed.rowCount} rows from "${file.name}", but all values in the file are 0. Note: Overview.csv only contains channel-level totals — for per-video watch time/retention, export from TikTok Studio → Content → Video analytics or enter values manually.`
+      );
+    } else if (parsed.isDailyOverview) {
+      setSuccess(
+        `Summed ${parsed.rowCount} daily rows from "${file.name}" (views: ${parsed.views ?? 0}, likes: ${parsed.likes ?? 0}). Note: Overview.csv is channel-level — review before saving to a single episode.`
+      );
+    } else {
+      setSuccess(
+        `Pre-filled fields from "${file.name}" (${parsed.rowCount} ${parsed.rowCount === 1 ? "row" : "rows"}). Review and click Save Snapshot.`
+      );
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
