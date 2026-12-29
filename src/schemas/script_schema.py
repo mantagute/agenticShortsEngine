@@ -159,6 +159,7 @@ class EpisodeScriptSchema(BaseModel):
     part_number: Literal[1, 2] = Field(default=1)
     cliffhanger_hook: str | None = Field(default=None, min_length=6, max_length=240)
     loop_bridge: str | None = Field(default=None, min_length=6, max_length=240)
+    veo_location_prompt: str | None = Field(default=None, max_length=1200)
     veo_shots: list[VeoShotSchema] = Field(default_factory=list, max_length=12)
 
     @property

@@ -13,7 +13,10 @@ from src.controllers.base_controller import BaseController
 from src.controllers.provider_chain import LLMProviderChain
 from src.controllers.retention_analyzer import AnalyticsController
 from src.dtos.episode_dto import EpisodeDTO
-from src.engines.veo_prompt_compiler import compile_veo_shots
+from src.engines.veo_prompt_compiler import (
+    compile_location_plate_prompt,
+    compile_veo_shots,
+)
 from src.errors import (
     EpisodeNotFound,
     InvalidEpisodeTransition,
@@ -140,6 +143,10 @@ class WritersRoomController(BaseController):
             locale_config=locale_config,
         )
 
+        validated_script.veo_location_prompt = compile_location_plate_prompt(
+            validated_script,
+            episode.locale,
+        )
         validated_script.veo_shots = compile_veo_shots(validated_script, episode.locale)
 
         episode.headline_card = validated_script.headline_card
@@ -218,6 +225,7 @@ class WritersRoomController(BaseController):
                     exc,
                 )
 
+        script.veo_location_prompt = compile_location_plate_prompt(script, episode.locale)
         script.veo_shots = compile_veo_shots(script, episode.locale)
         episode.script_json = script.model_dump()
         self.session.commit()

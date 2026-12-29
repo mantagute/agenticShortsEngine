@@ -107,7 +107,9 @@ class VeoController(BaseController):
     ) -> None:
         """Injeta renderizador visual, storage, pack de áudio e conector de preview."""
         super().__init__(__name__)
-        self.visual_renderer: VisualRenderer = visual_renderer or RemotionVisualRenderer()
+        self.visual_renderer: VisualRenderer = visual_renderer or RemotionVisualRenderer(
+            timeout_seconds=900,
+        )
         self.storage_root = storage_root
         self.sound_pack = sound_pack or SoundDesignPack()
         self.news_preview_connector = news_preview_connector or NewsPreviewConnector()

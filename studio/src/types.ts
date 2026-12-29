@@ -296,6 +296,8 @@ export type EpisodeScriptData = {
   cliffhanger_hook?: string | null;
   /** Lista de tomadas Veo 3 compiladas para o episódio. */
   veo_shots?: VeoShotItem[];
+/** Prompt do cenário vazio 9:16 (Ingrediente 3 no Google Flow). */
+  veo_location_prompt?: string | null;
 };
 
 /** Detalhe completo de um episódio retornado por `GET /episode/{key}` ou `/veo-shots`. */

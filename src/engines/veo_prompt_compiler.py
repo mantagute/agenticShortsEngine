@@ -222,6 +222,25 @@ def _pick_listener(script: EpisodeScriptSchema, turn_idx: int) -> SpeakerId | No
     return None
 
 
+def compile_location_plate_prompt(
+    script: EpisodeScriptSchema,
+    locale: str = "pt-BR",
+) -> str:
+    """Compila o prompt do Passo 0 (Location Plate vazio 9:16) para o Ingrediente 3."""
+    locale_key = "pt-BR" if locale.lower().startswith("pt") else "en-US"
+    shared_anchor_setting = next(
+        (turn.scene_setting.strip() for turn in script.turns if turn.scene_setting),
+        DEFAULT_SHARED_LOCATIONS[locale_key],
+    )
+    return (
+        "9:16 vertical Pixar-style 3D animated film background location plate, "
+        "eye-level medium wide angle, completely empty scene with NO people and NO "
+        f"characters. Setting: {shared_anchor_setting}. Bright consistent lighting, "
+        "plain bare ceiling with recessed lights, clean composition with soft depth "
+        "of field, rich realistic everyday textures, no text, no signs, no watermarks."
+    )
+
+
 def compile_veo_shots(
     script: EpisodeScriptSchema,
     locale: str = "pt-BR",

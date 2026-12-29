@@ -1,6 +1,9 @@
 """Testes unitários do compilador determinístico de prompts Veo 3 / Flow (60s+)."""
 
-from src.engines.veo_prompt_compiler import compile_veo_shots
+from src.engines.veo_prompt_compiler import (
+    compile_location_plate_prompt,
+    compile_veo_shots,
+)
 from src.schemas.script_schema import EpisodeScriptSchema
 
 
@@ -306,7 +309,14 @@ def test_compile_veo_shots_defaults_to_shared_location_soap_opera() -> None:
     )
 
     shots = compile_veo_shots(script, locale="pt-BR")
+    location_prompt = compile_location_plate_prompt(script, locale="pt-BR")
     script.veo_shots = shots
+    script.veo_location_prompt = location_prompt
+
+    assert "9:16" in location_prompt
+    assert "no people" in location_prompt.lower()
+    assert "plain bare ceiling" in location_prompt.lower()
+    assert "supermarket beverage aisle" in location_prompt.lower()
 
     assert len(shots) == 8
     assert script.estimated_veo_duration_seconds >= 64

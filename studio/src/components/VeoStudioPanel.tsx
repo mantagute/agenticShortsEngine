@@ -182,6 +182,7 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
   const activeDetail =
     episodeDetail?.episode_key === effectiveKey ? episodeDetail : null;
   const shots = activeDetail?.script_json?.veo_shots ?? [];
+  const locationPrompt = activeDetail?.script_json?.veo_location_prompt ?? null;
   const totalEstimatedSeconds = shots.reduce(
     (sum, shot) => sum + shot.duration_seconds,
     0
@@ -366,6 +367,32 @@ export function VeoStudioPanel({ episodes, onAssembled }: VeoStudioPanelProps) {
             </div>
           ) : (
             <div className={styles.shotList}>
+              {locationPrompt && (
+                <article className={styles.shotCard}>
+                  <div className={styles.shotHeader}>
+                    <div className={styles.shotMeta}>
+                      <span className={styles.shotIndex}>Passo 0</span>
+                      <span>Location Plate vazio (Ingrediente 3)</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void handleCopyPrompt(-1, locationPrompt)}
+                    >
+                      {copiedShot === -1 ? (
+                        <>
+                          <Check size={14} /> Copiado!
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={14} /> Copiar
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className={styles.promptBox}>{locationPrompt}</pre>
+                </article>
+              )}
               {shots.map((shot) => (
                 <article key={shot.shot_index} className={styles.shotCard}>
                   <div className={styles.shotHeader}>
