@@ -9,7 +9,7 @@
 
 import React from "react";
 import { AbsoluteFill, Img, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { ALL_SPEAKERS } from "../theme";
+import { ALL_SPEAKERS, SPEAKER_THEME } from "../theme";
 import { CameraTransform, TurnProp } from "../types";
 import {
   buildSpriteAssetPath,
@@ -132,8 +132,8 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({
                 transformOrigin: "50% 100%",
                 transform: `translateY(${vocalBouncePx}px) scale(${memberScale}) scaleY(${blinkScaleY})`,
                 filter: isSpotlight
-                  ? "drop-shadow(0 16px 26px rgba(15, 23, 42, 0.22))"
-                  : "brightness(0.86) saturate(0.85)",
+                  ? `drop-shadow(0 0 28px ${SPEAKER_THEME[speakerId].glow}) drop-shadow(0 18px 34px rgba(0, 0, 0, 0.62))`
+                  : "brightness(0.76) saturate(0.82)",
               }}
             >
               <Img

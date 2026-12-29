@@ -44,7 +44,11 @@ export const ShortsEpisode: React.FC<RenderEpisodeProps> = (props) => {
       ) : null}
 
       <div style={{ position: "absolute", inset: 0, zIndex: 1 }}>
-        <BackgroundStage activeSpeaker={activeTurn.speaker} />
+        <BackgroundStage
+          activeSpeaker={activeTurn.speaker}
+          episodeKey={props.episodeKey}
+          previewImageFile={props.newsCard?.previewImageFile ?? null}
+        />
       </div>
 
       <div style={{ position: "absolute", inset: 0, zIndex: 5 }}>
