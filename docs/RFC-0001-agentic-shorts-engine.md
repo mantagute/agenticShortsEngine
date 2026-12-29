@@ -346,10 +346,12 @@ Regras críticas de estado:
   WHERE s.enumerator IN ('IDEA_FETCHED', 'SCRIPT_APPROVED', 'AUDIO_READY', 'VISUALS_READY', 'RENDERED')
     AND (e.lease_until IS NULL OR e.lease_until < now())
     AND e.attempts < e.max_attempts
+    AND (e.visual_renderer IS NULL OR e.visual_renderer NOT IN ('veo_manual'))
   ORDER BY e.created_at ASC
   FOR UPDATE OF e SKIP LOCKED
   LIMIT 1;
   ```
+  *(Na `v0.2` — ver [RFC-0002](RFC-0002-cinema-3d-veo-studio.md) — episódios aprovados na trilha `veo_manual` permanecem em `SCRIPT_APPROVED` fora da fila automática de TTS/2D até a montagem dos slots no Veo Studio.)*
   Em seguida atualiza `lease_until = now() + interval '10 minutes'` e faz `commit` antes de iniciar chamadas de rede ou renderização FFmpeg. Ao final do estágio, a gravação de transição de estado + limpeza de `lease_until = NULL` + evento em `episode_status_event` + débito em `budget_ledger` ocorre em **um único `self.session.commit()`** no `controller`.
 * **Disjuntor de Orçamento (`budget_ledger`):** antes de qualquer chamada com custo potencial (`cost_micros > 0`), o `BudgetController` soma os gastos do dia/mês dentro da sessão e compara com o teto configurado (`USD 15/mês = 15_000_000 micros`). Se ultrapassar, recusa antes da chamada externa.
 * **Regra do `commit` e Sessão:** o middleware `register_session_manager_middleware` abre a sessão no início da requisição, executa `rollback` em caso de exceção e `close` no `finally` — **nunca `commit`**. Somente a última linha do método do `controller` chama `self.session.commit()`.
