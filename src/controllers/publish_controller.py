@@ -38,6 +38,10 @@ CTA_BY_LOCALE: dict[str, str] = {
     "pt-BR": "Quem tem razão nessa discussão? Comenta aí! 👇",
     "en-US": "Who's right here? Drop your take below! 👇",
 }
+PART_2_HOOK_BY_LOCALE: dict[str, str] = {
+    "pt-BR": '💬 Quer a PARTE 2? Comenta "PARTE 2" aí embaixo! 👇',
+    "en-US": '💬 Want PART 2? Drop "PART 2" in the comments! 👇',
+}
 
 class PublishController(BaseController):
     """Orquestra cross-post idempotente, circuit breaker `PUBLISH` e FinOps."""
@@ -230,6 +234,14 @@ class PublishController(BaseController):
             if isinstance(raw_cta, str) and raw_cta.strip()
             else CTA_BY_LOCALE.get(episode.locale, CTA_BY_LOCALE["en-US"])
         )
+        if script.get("part_number") == 1:
+            cta_lower = cta.lower()
+            if "parte 2" not in cta_lower and "part 2" not in cta_lower:
+                part2_hook = PART_2_HOOK_BY_LOCALE.get(
+                    episode.locale,
+                    PART_2_HOOK_BY_LOCALE["en-US"],
+                )
+                cta = f"{cta}\n{part2_hook}"
 
         source_name = self._extract_source_name(
             episode.topic.source_urls if episode.topic else None

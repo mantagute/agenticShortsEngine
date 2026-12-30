@@ -193,10 +193,10 @@ class VeoResource:
     ) -> JSONResponse:
         """Processa `POST /veo/episode/{episode_key}/assemble` (slots ou upload direto)."""
         _validate_episode_key(episode_key)
-        if part_number not in (None, 1, 2):
+        if part_number not in (None, 0, 1, 2):
             raise InvalidEpisodeTransition(
-                description="part_number must be 1, 2, or omitted.",
-                translation="O número da parte deve ser 1, 2 ou vazio.",
+                description="part_number must be 0 (none), 1, 2, or omitted.",
+                translation="O número da parte deve ser 0 (sem selo), 1, 2 ou vazio.",
             )
 
         context = get_current_context()
@@ -206,8 +206,14 @@ class VeoResource:
                 translation=f"O episódio '{episode_key}' não foi encontrado.",
             )
 
-        resolved_part: Literal[1, 2] | None = (
-            1 if part_number == 1 else 2 if part_number == 2 else None
+        resolved_part: Literal[0, 1, 2] | None = (
+            0
+            if part_number == 0
+            else 1
+            if part_number == 1
+            else 2
+            if part_number == 2
+            else None
         )
         job_id = uuid4().hex[:12]
         upload_dir: Path | None = None

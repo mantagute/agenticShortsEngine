@@ -125,7 +125,7 @@ class VeoController(BaseController):
         include_bgm: bool = True,
         show_headline_card: bool = True,
         show_subtitles: bool = True,
-        part_number: Literal[1, 2] | None = None,
+        part_number: Literal[0, 1, 2] | None = None,
         auto_trim_silence: bool = True,
         submit_for_approval: bool = True,
         shot_indices: list[int] | None = None,
@@ -241,9 +241,18 @@ class VeoController(BaseController):
             or (script.headline_card if script is not None else None)
             or (episode.topic.title if episode.topic is not None else episode.episode_key)
         )
-        resolved_part_number: Literal[1, 2] | None = part_number
-        if resolved_part_number is None and script is not None:
-            resolved_part_number = script.part_number
+        resolved_part_number: Literal[1, 2] | None
+        if part_number == 0:
+            resolved_part_number = None
+        elif part_number in (1, 2):
+            resolved_part_number = part_number
+        else:
+            resolved_part_number = script.part_number if script is not None else None
+
+        if isinstance(episode.script_json, dict) and part_number is not None:
+            updated_script = dict(episode.script_json)
+            updated_script["part_number"] = resolved_part_number
+            episode.script_json = updated_script
 
         source_name, source_domain, original_title, published_label, preview_path = (
             self._resolve_news_card_safe(episode=episode, episode_dir=episode_dir)

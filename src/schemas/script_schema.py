@@ -156,7 +156,7 @@ class EpisodeScriptSchema(BaseModel):
     catchphrases_used: list[str] = Field(default_factory=list, max_length=6)
     callback_ref: str | None = Field(default=None, max_length=160)
     narrative_mode: NarrativeMode | None = Field(default=None)
-    part_number: Literal[1, 2] = Field(default=1)
+    part_number: Literal[1, 2] | None = Field(default=1)
     cliffhanger_hook: str | None = Field(default=None, min_length=6, max_length=240)
     loop_bridge: str | None = Field(default=None, min_length=6, max_length=240)
     veo_location_prompt: str | None = Field(default=None, max_length=1200)

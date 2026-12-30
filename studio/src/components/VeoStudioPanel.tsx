@@ -434,9 +434,12 @@ export function VeoStudioPanel({
     formData.append("show_subtitles", String(options.showSubtitles));
     formData.append("auto_trim_silence", String(options.autoTrimSilence));
     formData.append("submit_for_approval", String(options.submitForApproval));
-    if (options.partNumber === "1" || options.partNumber === "2") {
-      formData.append("part_number", options.partNumber);
-    }
+    formData.append(
+      "part_number",
+      options.partNumber === "1" || options.partNumber === "2"
+        ? options.partNumber
+        : "0"
+    );
 
     try {
       const response = await assembleVeoEpisode(effectiveKey, formData);

@@ -339,8 +339,8 @@ export type EpisodeScriptData = {
   bgm_mood?: string;
   /** Modo narrativo (`shared_location` ou `parallel_worlds`). */
   narrative_mode?: string | null;
-  /** Número da parte serializada (`1` ou `2`). */
-  part_number?: 1 | 2;
+  /** Número da parte serializada (`1`, `2` ou `null` sem selo). */
+  part_number?: 1 | 2 | null;
   /** Gancho de suspense para a Parte 2. */
   cliffhanger_hook?: string | null;
   /** Lista de tomadas Veo 3 compiladas para o episódio. */

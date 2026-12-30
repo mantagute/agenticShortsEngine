@@ -309,3 +309,107 @@ def test_publish_controller_uploads_to_r2_before_instagram_publish(tmp_path: Pat
     finally:
         request_context_var.reset(reset_token)
         database_session.close()
+
+
+def test_publish_controller_appends_part2_hook_only_for_part1(tmp_path: Path) -> None:
+    """Injeta CTA de PARTE 2 quando `part_number == 1`, sem duplicar se já existir."""
+    suffix = uuid4().hex[:8]
+    yt_stub = _HealthyYouTubeStub(f"yt_part_{suffix}")
+
+    database_session = SessionLocal()
+    context = Context(request_id="test-publish-part2-hook", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        # 1. pt-BR com part_number=1 -> adiciona gancho PARTE 2.
+        ep_pt1 = _seed_episode_for_publish(
+            context,
+            tmp_path / "pt1.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        ep_obj = EpisodeRepository(context).get_by_key(ep_pt1)
+        assert ep_obj is not None
+        ep_obj.script_json = {
+            "part_number": 1,
+            "engagement_cta": "O Enzo tá certo nisso?",
+        }
+        database_session.commit()
+
+        PublishController(publishers_by_locale={"pt-BR": [yt_stub]}).publish_episode(ep_pt1)
+        assert yt_stub.last_request is not None
+        assert 'Comenta "PARTE 2"' in yt_stub.last_request.description
+
+        # 2. pt-BR com part_number=1 e CTA já citando Parte 2 -> não duplica.
+        ep_dup = _seed_episode_for_publish(
+            context,
+            tmp_path / "pt1dup.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        ep_dup_obj = EpisodeRepository(context).get_by_key(ep_dup)
+        assert ep_dup_obj is not None
+        ep_dup_obj.script_json = {
+            "part_number": 1,
+            "engagement_cta": "Quer ver a Parte 2? Comenta aqui!",
+        }
+        database_session.commit()
+
+        PublishController(publishers_by_locale={"pt-BR": [yt_stub]}).publish_episode(ep_dup)
+        assert yt_stub.last_request is not None
+        assert yt_stub.last_request.description.lower().count("parte 2") == 1
+
+        # 3. part_number=2 -> não injeta gancho de Parte 2.
+        ep_p2 = _seed_episode_for_publish(
+            context,
+            tmp_path / "p2.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        ep_p2_obj = EpisodeRepository(context).get_by_key(ep_p2)
+        assert ep_p2_obj is not None
+        ep_p2_obj.script_json = {
+            "part_number": 2,
+            "engagement_cta": "E agora, quem ganhou?",
+        }
+        database_session.commit()
+
+        PublishController(publishers_by_locale={"pt-BR": [yt_stub]}).publish_episode(ep_p2)
+        assert yt_stub.last_request is not None
+        assert "PARTE 2" not in yt_stub.last_request.description
+
+        # 4. en-US com part_number=1 -> injeta gancho em inglês.
+        ep_en1 = _seed_episode_for_publish(
+            context,
+            tmp_path / "en1.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        ep_en1_obj = EpisodeRepository(context).get_by_key(ep_en1)
+        assert ep_en1_obj is not None
+        ep_en1_obj.locale = "en-US"
+        ep_en1_obj.script_json = {
+            "part_number": 1,
+            "engagement_cta": "Is Brad completely out of touch?",
+        }
+        database_session.commit()
+
+        PublishController(publishers_by_locale={"en-US": [yt_stub]}).publish_episode(ep_en1)
+        assert yt_stub.last_request is not None
+        assert 'Drop "PART 2"' in yt_stub.last_request.description
+
+        # 5. part_number=None (Sem selo) -> não injeta gancho de Parte 2.
+        ep_none = _seed_episode_for_publish(
+            context,
+            tmp_path / "none.mp4",
+            EpisodeStatus.PUBLISHED,
+        )
+        ep_none_obj = EpisodeRepository(context).get_by_key(ep_none)
+        assert ep_none_obj is not None
+        ep_none_obj.script_json = {
+            "part_number": None,
+            "engagement_cta": "Qual sua opinião?",
+        }
+        database_session.commit()
+
+        PublishController(publishers_by_locale={"pt-BR": [yt_stub]}).publish_episode(ep_none)
+        assert yt_stub.last_request is not None
+        assert "PARTE 2" not in yt_stub.last_request.description
+    finally:
+        request_context_var.reset(reset_token)
+        database_session.close()

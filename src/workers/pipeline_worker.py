@@ -71,8 +71,14 @@ def process_pending_veo_jobs(database_session: Session) -> list[dict[str, object
         options_raw = job.get("options")
         options = options_raw if isinstance(options_raw, dict) else {}
         part_raw = options.get("part_number")
-        part_number: Literal[1, 2] | None = (
-            1 if part_raw == 1 else 2 if part_raw == 2 else None
+        part_number: Literal[0, 1, 2] | None = (
+            0
+            if part_raw == 0
+            else 1
+            if part_raw == 1
+            else 2
+            if part_raw == 2
+            else None
         )
         raw_shot_indices = options.get("shot_indices")
         shot_indices: list[int] | None = None
