@@ -330,3 +330,130 @@ def test_compile_veo_shots_defaults_to_shared_location_soap_opera() -> None:
         assert "stays silent" in prompt_lower
         assert "dialogue:" in prompt_lower
         assert "supermarket beverage aisle" in prompt_lower
+    assert "reference location plate" in prompt_lower
+    assert "keeps their mouth closed and stays silent" in prompt_lower
+
+
+def test_compile_veo_shots_sanitizes_pt_drift_locks_scene_and_anchors_speaker() -> None:
+    """Corrige cenário em PT/neon, roupas/props conflitantes, cliffhanger PT e ouvinte citado."""
+    turns_data = [
+        (
+            "ira",
+            "indignado",
+            0,
+            "O chefe de IA da Meta ganhou milhões para chamar a rua inteira de jumenta, Enzo?",
+            "Boteco na Faria Lima ao entardecer com letreiro neon piscando ao fundo.",
+            "Sol bate o copo de vidro na madeira e aponta o dedo para o celular.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            140,
+            "Calma, Sol. Ele só usou uma terminologia de mercado para uma disrupção cognitiva.",
+            "Different rooftop bar with flashing neon signs and sunset glow.",
+            "Enzo ajeita o colete de sarja e cruza os braços com sorriso.",
+        ),
+        (
+            "caotico",
+            "falando",
+            130,
+            "Disrupção o meu chapéu, CEO de MEI! O gringo xingou nós de tonto de graça!",
+            "Another crowded street corner completely different from turn zero.",
+            "Carlão agarra o saleiro e despeja na travessa de batata frita.",
+        ),
+        (
+            "ira",
+            "indignado",
+            150,
+            "A verdade é que a empresa desenha uma sociedade sem emprego pro trabalhador.",
+            "Bus stop with digital billboard.",
+            "Pointing at a burrito and shaking head.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            120,
+            "Vocês romantizam o suor enquanto o mercado acelera eficiência operacional todo mês.",
+            "Manhattan conference room.",
+            "Adjusting his Patagonia fleece vest smoothly.",
+        ),
+        (
+            "caotico",
+            "chocado",
+            150,
+            "Então o plano do Enzo é virar parasita digital deitado na rede até cair a luz?",
+            "Construction site scaffolding.",
+            "Throwing fries across the table.",
+        ),
+        (
+            "ira",
+            "indignado",
+            130,
+            "O bilionário fica com o lucro do robô e o trabalhador ganha o título de jumento.",
+            "Subway platform.",
+            "Reaching for the diner bill aggressively.",
+        ),
+        (
+            "intelectual",
+            "desprezo",
+            120,
+            "O capital humano virou obsoleto porque aturar gente pensante ficou caro demais.",
+            "Airport lounge.",
+            "Swirling coffee with smug posture.",
+        ),
+        (
+            "caotico",
+            "falando",
+            120,
+            "Se o robô faz tudo, fecho negócio agora: viro bicho cibernético por um vale.",
+            "Completely new bakery counter.",
+            "Carlão agarra o saleiro com força e despeja na travessa de batata frita.",
+        ),
+    ]
+    script = EpisodeScriptSchema.model_validate(
+        {
+            "headline_card": "Chefão da Meta prevê fim do trabalho humano",
+            "bgm_mood": "tense_comedic",
+            "narrative_mode": "shared_location",
+            "part_number": 1,
+            "cliffhanger_hook": "Se o robô vai fazer tudo, quero ver quem paga a cerveja!",
+            "loop_bridge": "e é por isso que o boteco inteiro parou pra discutir—",
+            "turns": [
+                {
+                    "index": idx,
+                    "speaker": spk,
+                    "emotion": emo,
+                    "tts_style": "satirico",
+                    "text": txt,
+                    "interrupt_prev_ms": intr,
+                    "scene_setting": setting,
+                    "physical_action": action,
+                }
+                for idx, (spk, emo, intr, txt, setting, action) in enumerate(turns_data)
+            ],
+        }
+    )
+
+    shots = compile_veo_shots(script, locale="pt-BR")
+    location_prompt = compile_location_plate_prompt(script, locale="pt-BR")
+
+    # Localização sanitizada (sem PT nem letreiro neon piscando) e travada em todos os shots.
+    assert "boteco" not in location_prompt.lower()
+    assert "neon" not in location_prompt.lower()
+    assert "supermarket beverage aisle" in location_prompt.lower()
+    assert len({shot.scene_setting for shot in shots}) == 1
+
+    # Enzo diz "Calma, Sol." -> listener deve ser `ira` (Sol), não `caotico` (Carlão).
+    assert shots[1].reference_ingredients == ["intelectual", "ira"]
+
+    # Sem texto PT de `cliffhanger_hook` antes de `Dialogue:`, sem saleiro/batata/colete.
+    last_prompt = shots[-1].veo_prompt
+    assert "quem paga a cerveja" not in last_prompt
+    assert "saleiro" not in last_prompt.lower()
+    assert "batata" not in last_prompt.lower()
+    assert "ONLY the tattooed man with a buzzcut, goatee, and black tank top" in last_prompt
+    assert "colete de sarja" not in shots[1].veo_prompt.lower()
+    assert "patagonia" not in shots[4].veo_prompt.lower()
+    assert "burrito" not in shots[3].veo_prompt.lower()
+    assert "fries" not in shots[5].veo_prompt.lower()
+    assert "diner bill" not in shots[6].veo_prompt.lower()

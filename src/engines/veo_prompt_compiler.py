@@ -2,11 +2,13 @@
 
 Traduz um `EpisodeScriptSchema` em uma lista ordenada de tomadas `VeoShotSchema`
 com bíblia visual e vocal consistente para os personagens (`Enzo/Sol/Carlão` ou
-`Brad/River/Steve`), mundos vivos (cliente, manifestação, obra, cafeteria) e
-trava rígida de áudio (`No background music` — apenas diálogo + SFX ambientes).
+`Brad/River/Steve`), âncora visual explícita em `Dialogue:` (evitando troca de
+vozes no two-shot), trava rígida de cenário único (`shared_location`),
+higienização de `scene_setting`/`physical_action` em inglês e áudio sem música.
 """
 
 import math
+import re
 from dataclasses import dataclass
 
 from src.schemas.script_schema import (
@@ -29,6 +31,13 @@ SILENT_LISTENER_POSTURES: tuple[str, ...] = (
     "mouth closed",
 )
 
+SPEAKER_EXPRESSIVE_GESTURES: tuple[str, ...] = (
+    "gesturing expressively with open hands while leaning slightly forward",
+    "raising one hand emphatically with animated eyebrows and confident posture",
+    "tilting their head with a wry half-shrug and natural conversational hand gestures",
+    "leaning in with sharp comedic timing and calm, expressive hand movements",
+)
+
 DEFAULT_SHARED_LOCATIONS: dict[str, str] = {
     "pt-BR": (
         "Everyday Brazilian neighborhood supermarket beverage aisle under bright fluorescent "
@@ -42,12 +51,41 @@ DEFAULT_SHARED_LOCATIONS: dict[str, str] = {
     ),
 }
 
+# Detecta palavras inequivocamente em português (permite nomes próprios como "São Paulo" / "café").
+_NON_ENGLISH_ACTION_RE = re.compile(
+    r"\b(?:com|para|pelo|pela|numa|nesta|nesse|sobre|entre|enquanto|quando|"
+    r"olha|aponta|segura|bate|cruza|cospe|puxa|ergue|balanca|limpa|apoia|agarra|"
+    r"despeja|toma|sorri|gargalha|boteco|letreiro|piscando|colete|camisa|sarja|"
+    r"batata|saleiro|amendoim|copo|guardanapo|caneta|cadeira|mesa|chope|balcao|"
+    r"ao\s+entardecer|ao\s+fundo|frente|mao|maos|bracos|olhos|cabeca|"
+    r"colega|boca|dedo|tela|celular|garrafa|prato|travessa|conteudo|meio|"
+    r"ajeita|balança|braços|cabeça|mão|mãos|conteúdo|balcão)\b",
+    re.IGNORECASE,
+)
+
+# Remove frases que conflitam com `no signs` ou forçam o Veo a reiluminar o cenário.
+_CONFLICTING_SIGN_RE = re.compile(
+    r",?\s*(?:with|featuring|and)?\s*(?:a\s+)?(?:flickering|flashing|blinking|glowing)?\s*"
+    r"(?:neon\s+signs?|flashing\s+signs?|letreiro\s+neon(?:\s+piscando)?|billboards?)\s*"
+    r"(?:in\s+the\s+background|behind|overhead|ao\s+fundo)?",
+    re.IGNORECASE,
+)
+
+# Evita ações que contradizem a Character Sheet ou inventam props aleatórios a cada shot.
+_CONFLICTING_ACTION_TERMS_RE = re.compile(
+    r"\b(?:patagonia|fleece|sarja|camisa|colete|vest|jacket|shirt|turtleneck|corduroy|"
+    r"burrito|fries|batata|saleiro|salt\s+shaker|peanut|amendoim|avocado|toast|ketchup|"
+    r"hot\s+sauce|fork|garfo|plate|travessa|shaker|napkin|guardanapo|bill|receipt)\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True)
 class VeoCharacterProfile:
     """Assinatura visual, vocal e de mundo físico de cada persona no Veo 3."""
 
     display_name: str
+    short_visual_anchor: str
     visual_traits: str
     vocal_signature: str
     default_setting: str
@@ -58,6 +96,7 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
     "pt-BR": {
         "intelectual": VeoCharacterProfile(
             display_name="Enzo",
+            short_visual_anchor="the man in tortoiseshell glasses and a navy puffer vest",
             visual_traits=(
                 "Pixar-style 3D young Brazilian finance bro with swept-back brown hair, "
                 "tortoiseshell glasses, light blue button-down shirt under a navy quilted "
@@ -72,12 +111,15 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
                 "at golden hour, softly blurred background with clean top headroom"
             ),
             default_action=(
-                "gesturing smoothly with an iced matcha cup while pitching slides on a "
-                "tablet to the puzzled client"
+                "gesturing smoothly with open hands while pitching confidently with a smug "
+                "half-smile"
             ),
         ),
         "ira": VeoCharacterProfile(
             display_name="Sol",
+            short_visual_anchor=(
+                "the person with wavy dark hair and a charcoal corduroy jacket with pins"
+            ),
             visual_traits=(
                 "Pixar-style 3D young Brazilian critic with wavy dark hair and subtle red "
                 "highlights, light stubble, black turtleneck under a charcoal corduroy "
@@ -91,12 +133,12 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
                 "in soft bokeh, warm city light and clean top headroom"
             ),
             default_action=(
-                "holding a wrinkled paper receipt and gesturing sharply toward the camera "
-                "amidst the lively crowd"
+                "gesturing sharply toward the speaker with raised eyebrows and dry disbelief"
             ),
         ),
         "caotico": VeoCharacterProfile(
             display_name="Carlão",
+            short_visual_anchor="the tattooed man with a buzzcut, goatee, and black tank top",
             visual_traits=(
                 "Pixar-style 3D everyday Brazilian worker with buzzcut fade, neat goatee, "
                 "silver chain necklace, black ribbed tank top with sunglasses tucked in "
@@ -110,14 +152,14 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
                 "plastic lunchbox table, sunlight filtering through dust"
             ),
             default_action=(
-                "resting a yellow hard hat on the table and leaning forward with a deadpan "
-                "half-shrug while checking his cracked phone"
+                "leaning forward with a deadpan half-shrug and expressive open-hand gestures"
             ),
         ),
     },
     "en-US": {
         "intelectual": VeoCharacterProfile(
             display_name="Brad",
+            short_visual_anchor="the man in tortoiseshell glasses and a navy puffer vest",
             visual_traits=(
                 "Pixar-style 3D young American finance/tech bro with swept-back brown hair, "
                 "tortoiseshell glasses, light blue button-down shirt under a navy quilted "
@@ -129,15 +171,17 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
             ),
             default_setting=(
                 "Glass-walled Manhattan conference room overlooking skyline towers at sunset, "
-                "with a skeptical client across the table"
+                "softly blurred background with clean top headroom"
             ),
             default_action=(
-                "leaning confidently on the glass desk with an iced matcha while tapping an "
-                "upward chart on a sleek tablet"
+                "leaning confidently forward with polished open-hand gestures and a smug smile"
             ),
         ),
         "ira": VeoCharacterProfile(
             display_name="River",
+            short_visual_anchor=(
+                "the person with wavy dark hair and a charcoal corduroy jacket with pins"
+            ),
             visual_traits=(
                 "Pixar-style 3D young American critic with wavy dark hair and subtle red "
                 "highlights, light stubble, black turtleneck under a charcoal corduroy "
@@ -151,12 +195,12 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
                 "in soft depth-of-field bokeh, clean top headroom"
             ),
             default_action=(
-                "waving a comically long grocery receipt while addressing the camera over "
-                "ambient city movement"
+                "gesturing sharply with skeptical eyebrows and sarcastic deadpan intensity"
             ),
         ),
         "caotico": VeoCharacterProfile(
             display_name="Steve",
+            short_visual_anchor="the tattooed man with a buzzcut, goatee, and black tank top",
             visual_traits=(
                 "Pixar-style 3D everyday American worker with buzzcut fade, neat goatee, "
                 "silver chain necklace, black ribbed tank top with sunglasses tucked in "
@@ -167,11 +211,10 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
             ),
             default_setting=(
                 "Active urban construction site lunch break beside steel scaffolding and a "
-                "folding table with a coffee cup and toolbox"
+                "folding table with clean top headroom"
             ),
             default_action=(
-                "setting down a hard hat and giving a deadpan shrug while squinting at a "
-                "bill on his cracked smartphone"
+                "giving a deadpan half-shrug with relaxed, expressive conversational gestures"
             ),
         ),
     },
@@ -191,6 +234,42 @@ def _resolve_locale_bible(locale: str) -> tuple[str, dict[SpeakerId, VeoCharacte
     if locale.lower().startswith("pt"):
         return "Brazilian Portuguese", VEO_CHARACTER_BIBLE["pt-BR"]
     return "American English", VEO_CHARACTER_BIBLE["en-US"]
+
+
+def _clean_sentence_fragment(text: str) -> str:
+    """Normaliza espaços e remove pontuação final duplicada."""
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    return cleaned.rstrip(". ")
+
+
+def _sanitize_scene_setting(raw_setting: str | None, fallback_setting: str) -> str:
+    """Garante `scene_setting` em inglês limpo e sem letreiros neon/piscantes."""
+    if not raw_setting or not raw_setting.strip():
+        return fallback_setting
+    cleaned = _clean_sentence_fragment(raw_setting)
+    if _NON_ENGLISH_ACTION_RE.search(cleaned):
+        return fallback_setting
+    stripped = _CONFLICTING_SIGN_RE.sub("", cleaned)
+    stripped = _clean_sentence_fragment(stripped)
+    return stripped if len(stripped) >= 12 else fallback_setting
+
+
+def _sanitize_physical_action(
+    raw_action: str | None,
+    display_name: str,
+    fallback_idx: int,
+) -> str:
+    """Remove português, roupas conflitantes e props aleatórios de `physical_action`."""
+    fallback = SPEAKER_EXPRESSIVE_GESTURES[fallback_idx % len(SPEAKER_EXPRESSIVE_GESTURES)]
+    if not raw_action or not raw_action.strip():
+        return fallback
+    cleaned = _clean_sentence_fragment(raw_action)
+    cleaned = re.sub(rf"^{re.escape(display_name)}\s+", "", cleaned, flags=re.IGNORECASE)
+    if not cleaned or len(cleaned) < 8:
+        return fallback
+    if _NON_ENGLISH_ACTION_RE.search(cleaned) or _CONFLICTING_ACTION_TERMS_RE.search(cleaned):
+        return fallback
+    return cleaned[0].lower() + cleaned[1:] if len(cleaned) > 1 else cleaned.lower()
 
 
 def _detect_reference_ingredients(
@@ -219,9 +298,22 @@ def _detect_reference_ingredients(
     return ingredients
 
 
-def _pick_listener(script: EpisodeScriptSchema, turn_idx: int) -> SpeakerId | None:
-    """Seleciona o parceiro de cena (próximo falante ou anterior) para o two-shot."""
-    speaker = script.turns[turn_idx].speaker
+def _pick_listener(
+    script: EpisodeScriptSchema,
+    turn_idx: int,
+    bible: dict[SpeakerId, VeoCharacterProfile] | None = None,
+) -> SpeakerId | None:
+    """Escolhe quem é citado diretamente na fala; caso contrário, próximo ou anterior."""
+    turn = script.turns[turn_idx]
+    speaker = turn.speaker
+    if bible is not None:
+        text = turn.text
+        for peer_id in ALL_CAST:
+            if peer_id == speaker:
+                continue
+            peer_name = bible[peer_id].display_name
+            if re.search(rf"(?<!\w){re.escape(peer_name)}(?!\w)", text, flags=re.IGNORECASE):
+                return peer_id
     if turn_idx + 1 < len(script.turns):
         next_speaker = script.turns[turn_idx + 1].speaker
         if next_speaker != speaker:
@@ -239,8 +331,12 @@ def compile_location_plate_prompt(
 ) -> str:
     """Compila o prompt do Passo 0 (Location Plate vazio 9:16) para o Ingrediente 3."""
     locale_key = "pt-BR" if locale.lower().startswith("pt") else "en-US"
-    shared_anchor_setting = next(
+    raw_anchor = next(
         (turn.scene_setting.strip() for turn in script.turns if turn.scene_setting),
+        DEFAULT_SHARED_LOCATIONS[locale_key],
+    )
+    shared_anchor_setting = _sanitize_scene_setting(
+        raw_anchor,
         DEFAULT_SHARED_LOCATIONS[locale_key],
     )
     return (
@@ -260,8 +356,12 @@ def compile_veo_shots(
     language_label, bible = _resolve_locale_bible(locale)
     locale_key = "pt-BR" if locale.lower().startswith("pt") else "en-US"
     narrative_mode = script.narrative_mode or "shared_location"
-    shared_anchor_setting = next(
+    raw_anchor = next(
         (turn.scene_setting.strip() for turn in script.turns if turn.scene_setting),
+        DEFAULT_SHARED_LOCATIONS[locale_key],
+    )
+    locked_shared_setting = _sanitize_scene_setting(
+        raw_anchor,
         DEFAULT_SHARED_LOCATIONS[locale_key],
     )
     turn_count = max(1, len(script.turns))
@@ -273,10 +373,19 @@ def compile_veo_shots(
     for idx, turn in enumerate(script.turns):
         profile = bible[turn.speaker]
         if narrative_mode == "shared_location":
-            scene_setting = (turn.scene_setting or shared_anchor_setting).strip()
+            # Trava o mesmo cenário em todas as tomadas (evita drift entre cortes).
+            scene_setting = locked_shared_setting
         else:
-            scene_setting = (turn.scene_setting or profile.default_setting).strip()
-        physical_action = (turn.physical_action or profile.default_action).strip()
+            scene_setting = _sanitize_scene_setting(
+                turn.scene_setting,
+                profile.default_setting,
+            )
+
+        physical_action = _sanitize_physical_action(
+            turn.physical_action,
+            profile.display_name,
+            idx,
+        )
 
         if idx == 0:
             transition_type: VeoTransitionType = "jump_cut"
@@ -285,7 +394,7 @@ def compile_veo_shots(
         else:
             transition_type = "jump_cut"
 
-        listener_candidate = _pick_listener(script, idx)
+        listener_candidate = _pick_listener(script, idx, bible=bible)
         ingredients = _detect_reference_ingredients(
             speaker=turn.speaker,
             listener=listener_candidate,
@@ -304,6 +413,7 @@ def compile_veo_shots(
         blocking = (
             f"On the left, {profile.display_name} ({profile.visual_traits}) {physical_action}."
         )
+        listener: VeoCharacterProfile | None = None
         if has_listener:
             listener = bible[ingredients[1]]
             posture = SILENT_LISTENER_POSTURES[idx % len(SILENT_LISTENER_POSTURES)]
@@ -311,10 +421,18 @@ def compile_veo_shots(
                 f" On the right, {listener.display_name} ({listener.visual_traits}) {posture}."
             )
 
-        context = (
-            f"Inside {scene_setting} under bright recessed lights on a plain bare ceiling."
-        )
+        if narrative_mode == "shared_location":
+            context = (
+                "Exact same static background, lighting, and camera height as the reference "
+                f"location plate: {scene_setting}, under steady recessed lights on a plain "
+                "bare ceiling."
+            )
+        else:
+            context = (
+                f"Inside {scene_setting}, under steady recessed lights on a plain bare ceiling."
+            )
 
+        # Nunca injeta texto em português de `cliffhanger_hook`/`loop_bridge` antes de `Dialogue:`.
         loop_note = ""
         if idx == 0 and script.loop_bridge:
             loop_note = (
@@ -322,19 +440,35 @@ def compile_veo_shots(
             )
         elif idx == last_idx:
             if script.cliffhanger_hook:
-                loop_note = f" Cliffhanger beat for Part 2: {script.cliffhanger_hook.strip()}."
+                loop_note = (
+                    " Cliffhanger beat for Part 2: holds a sharp comedic pause for the cut."
+                )
             elif script.loop_bridge:
-                loop_note = f" Final breath leads into: {script.loop_bridge.strip()}."
+                loop_note = (
+                    " Final breath holds a quick beat to loop smoothly into the opening."
+                )
 
-        silent_lock = " The character on the right stays silent." if has_listener else ""
-        audio_block = (
-            f"Dialogue: The character on the left ({profile.display_name}) speaks clear "
-            f'{language_label} ({profile.vocal_signature}): "{turn.text.strip()}"'
-            f"{silent_lock} "
-            "SFX: subtle realistic physical prop sound. "
-            "Ambient noise: soft natural room tone. "
-            "No background music, no subtitles, no text, no watermarks."
-        )
+        if has_listener and listener is not None:
+            listener_anchor = listener.short_visual_anchor
+            listener_label = listener_anchor[0].upper() + listener_anchor[1:]
+            audio_block = (
+                f"Dialogue: ONLY {profile.short_visual_anchor} (on the left, "
+                f"{profile.display_name}) speaks clear {language_label} "
+                f'({profile.vocal_signature}): "{turn.text.strip()}". '
+                f"{listener_label} (on the right, {listener.display_name}) keeps their mouth "
+                "closed and stays silent. "
+                "SFX: subtle realistic room sound. "
+                "Ambient noise: soft natural room tone. "
+                "No background music, no subtitles, no text, no watermarks."
+            )
+        else:
+            audio_block = (
+                f"Dialogue: ONLY {profile.short_visual_anchor} ({profile.display_name}) speaks "
+                f'clear {language_label} ({profile.vocal_signature}): "{turn.text.strip()}". '
+                "SFX: subtle realistic room sound. "
+                "Ambient noise: soft natural room tone. "
+                "No background music, no subtitles, no text, no watermarks."
+            )
 
         veo_prompt = f"{framing} {blocking} {context}{loop_note} {audio_block}"
 
