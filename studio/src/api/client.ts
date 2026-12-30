@@ -8,6 +8,8 @@
 
 import type {
   AnalyticsOverview,
+  BatchImportResponse,
+  CsvPreviewResponse,
   EpisodeAnalytics,
   EpisodeDetail,
   EpisodeItem,
@@ -138,6 +140,50 @@ export function importPlatformMetrics(
       body: JSON.stringify(payload),
     }
   );
+}
+
+/** Envia CSV do TikTok Studio para parse por vídeo e auto-match de episódios. */
+export async function previewAnalyticsCsv(
+  file: File,
+  platform: ImportMetricsPayload["platform"] = "tiktok"
+): Promise<CsvPreviewResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("platform", platform);
+  const response = await fetch("/analytics/import/csv/preview", {
+    method: "POST",
+    credentials: "same-origin",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    let message = `Request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as {
+        code?: string;
+        translation?: string;
+        description?: string;
+      };
+      code = payload.code ?? code;
+      message = payload.translation ?? payload.description ?? message;
+    } catch {
+      // Mantém a mensagem padrão caso a resposta não seja JSON.
+    }
+    throw new StudioApiError(response.status, code, message);
+  }
+
+  return (await response.json()) as CsvPreviewResponse;
+}
+
+/** Persiste múltiplas linhas de CSV em uma única transação via `POST /analytics/import/batch`. */
+export function importPlatformMetricsBatch(
+  items: ImportMetricsPayload[]
+): Promise<BatchImportResponse> {
+  return apiFetch<BatchImportResponse>("/analytics/import/batch", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
 }
 
 /** Busca o detalhe completo de um episódio (`script_json` + `veo_shots`). */

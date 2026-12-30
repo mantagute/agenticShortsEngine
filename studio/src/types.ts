@@ -20,6 +20,8 @@ export type ImportMetricsPayload = {
   platform: "tiktok" | "instagram" | "facebook" | "youtube";
   /** ID externo opcional do vídeo (padrão `manual`). */
   external_video_id?: string;
+  /** Link público opcional do vídeo (ex.: TikTok URL) para vínculo automático. */
+  external_url?: string;
   /** Total de visualizações. */
   views: number;
   /** Alcance único (quando disponível). */
@@ -40,6 +42,53 @@ export type ImportMetricsPayload = {
   subs_gained?: number;
   /** Comentários reais coletados da rede para Grounding Social. */
   top_comments?: string[];
+};
+
+/** Origem da sugestão de vínculo automático entre linha do CSV e episódio. */
+export type CsvMatchReason = "external_id" | "text_match" | "unmatched";
+
+/** Linha normalizada retornada por `POST /analytics/import/csv/preview`. */
+export type CsvPreviewRow = {
+  row_index: number;
+  video_title: string;
+  video_link: string;
+  external_video_id: string;
+  post_time: string;
+  views: number;
+  reach: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  avg_watch_seconds: number;
+  avg_view_pct: number | null;
+  matched_episode_key: string | null;
+  matched_episode_headline: string | null;
+  matched_episode_locale: string | null;
+  match_reason: CsvMatchReason;
+  match_confidence: number;
+};
+
+/** Resposta de `POST /analytics/import/csv/preview`. */
+export type CsvPreviewResponse = {
+  filename: string;
+  platform: ImportMetricsPayload["platform"];
+  is_channel_overview: boolean;
+  warning: string | null;
+  total_rows: number;
+  matched_rows: number;
+  unmatched_rows: number;
+  rows: CsvPreviewRow[];
+};
+
+/** Resposta de `POST /analytics/import/batch`. */
+export type BatchImportResponse = {
+  imported_count: number;
+  snapshots: Array<{
+    snapshot_key: string;
+    episode_key: string;
+    platform: string;
+  }>;
 };
 
 /** Agregado de métricas de uma plataforma dentro de um idioma. */
