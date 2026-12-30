@@ -5,15 +5,26 @@ from typing import Any
 
 from src.controllers.base_controller import BaseController
 from src.controllers.metrics_controller import compute_effective_avg_view_pct
+from src.engines.tiktok_csv_parser import (
+    EpisodeMatchCandidate,
+    match_csv_row_to_episodes,
+    parse_tiktok_studio_csv,
+)
 from src.errors import EpisodeNotFound, InvalidRequestSchema
 from src.models.episode_status import EpisodeStatus
 from src.models.metrics import ChannelAudienceSnapshot, PlatformMetricsSnapshot
+from src.models.publication import EpisodePublication
 from src.repositories.episode_repository import EpisodeRepository
 from src.repositories.metrics_repository import MetricsRepository
+from src.repositories.publication_repository import PublicationRepository
 from src.repositories.turn_asset_repository import TurnAssetRepository
-from src.schemas.analytics_schema import PostAnalyticsImportSchema
+from src.schemas.analytics_schema import (
+    PostAnalyticsBatchImportSchema,
+    PostAnalyticsImportSchema,
+)
 
 VALID_LOCALES = {"pt-BR", "en-US"}
+VALID_PLATFORMS = {"tiktok", "instagram", "facebook", "youtube"}
 
 def _closest_point(
     curve: list[dict[str, Any]],
@@ -151,10 +162,11 @@ class AnalyticsController(BaseController):
     """Fornece visões consolidadas de desempenho e diagnóstico de retenção na API."""
 
     def __init__(self) -> None:
-        """Inicializa sessão, logger e repositórios de episódios, turnos e métricas."""
+        """Inicializa sessão, logger e repositórios de episódios, turnos, métricas e pubs."""
         super().__init__(__name__)
         self.episode_repository = EpisodeRepository(self.context)
         self.metrics_repository = MetricsRepository(self.context)
+        self.publication_repository = PublicationRepository(self.context)
         self.turn_asset_repository = TurnAssetRepository(self.context)
 
     def _latest_snapshots_by_platform(
@@ -483,8 +495,8 @@ class AnalyticsController(BaseController):
             "audience_comments": audience_comments[:10],
         }
 
-    def import_platform_snapshot(self, payload: PostAnalyticsImportSchema) -> dict[str, Any]:
-        """Persiste snapshot importado manualmente ou via CSV (ex.: TikTok Studio)."""
+    def _persist_single_import(self, payload: PostAnalyticsImportSchema) -> dict[str, Any]:
+        """Grava snapshot sem commit e vincula `external_video_id` em `episode_publication`."""
         episode = self.episode_repository.get_by_key(payload.episode_key)
         if episode is None:
             raise EpisodeNotFound(
@@ -507,11 +519,12 @@ class AnalyticsController(BaseController):
         cleaned_comments = [
             comment.strip()[:180] for comment in payload.top_comments if comment.strip()
         ]
+        ext_id = payload.external_video_id.strip()
 
         saved = self.metrics_repository.create_platform_snapshot(
             episode_id=episode.id,
             platform=payload.platform,
-            external_video_id=payload.external_video_id.strip(),
+            external_video_id=ext_id,
             views=payload.views,
             reach=payload.reach,
             likes=payload.likes,
@@ -524,9 +537,166 @@ class AnalyticsController(BaseController):
             retention_curve=payload.retention_curve,
             top_comments=cleaned_comments,
         )
+
+        # Vincula o ID externo real para que próximos uploads do CSV deem match exato (100%).
+        if ext_id and ext_id != "manual" and not ext_id.startswith("csv_"):
+            existing_pub = self.publication_repository.get_by_episode_and_platform(
+                episode.id,
+                payload.platform,
+            )
+            if (
+                existing_pub is None
+                or existing_pub.status != EpisodePublication.STATUS_PUBLISHED
+                or not existing_pub.external_video_id
+            ):
+                pub = existing_pub or self.publication_repository.get_or_create(
+                    episode.id,
+                    payload.platform,
+                )
+                self.publication_repository.mark_published(
+                    pub,
+                    external_video_id=ext_id,
+                    external_url=(payload.external_url or pub.external_url or "").strip(),
+                )
+
         serialized = self._serialize_platform_snapshot(saved)
         serialized["snapshot_key"] = saved.snapshot_key
         serialized["episode_key"] = episode.episode_key
         serialized["locale"] = episode.locale
+        return serialized
+
+    def import_platform_snapshot(self, payload: PostAnalyticsImportSchema) -> dict[str, Any]:
+        """Persiste snapshot importado manualmente ou via CSV (ex.: TikTok Studio)."""
+        serialized = self._persist_single_import(payload)
         self.session.commit()
         return serialized
+
+    def import_platform_snapshots_batch(
+        self,
+        payload: PostAnalyticsBatchImportSchema,
+    ) -> dict[str, Any]:
+        """Importa múltiplos snapshots de CSV em uma única transação atômica."""
+        saved = [self._persist_single_import(item) for item in payload.items]
+        self.session.commit()
+        return {"imported_count": len(saved), "snapshots": saved}
+
+    def preview_platform_csv(
+        self,
+        raw_csv: str,
+        filename: str,
+        platform: str = "tiktok",
+    ) -> dict[str, Any]:
+        """Faz parse por vídeo de CSV do TikTok Studio e sugere associação aos episódios."""
+        normalized_platform = platform.strip().lower()
+        if normalized_platform not in VALID_PLATFORMS:
+            raise InvalidRequestSchema(
+                description=f"Invalid platform: '{platform}'.",
+                translation=f"Plataforma inválida: '{platform}'.",
+            )
+
+        parsed = parse_tiktok_studio_csv(raw_csv)
+        if not parsed.rows:
+            return {
+                "filename": filename,
+                "platform": normalized_platform,
+                "is_channel_overview": parsed.is_channel_overview,
+                "warning": parsed.warning,
+                "total_rows": 0,
+                "matched_rows": 0,
+                "unmatched_rows": 0,
+                "rows": [],
+            }
+
+        episodes = self.episode_repository.list_paginated(
+            locale=None,
+            status_enumerator=EpisodeStatus.PUBLISHED,
+            limit=100,
+            page=1,
+        )
+        if not episodes:
+            episodes = self.episode_repository.list_paginated(
+                locale=None,
+                status_enumerator=None,
+                limit=100,
+                page=1,
+            )
+
+        candidates: list[EpisodeMatchCandidate] = []
+        episode_key_by_id: dict[int, str] = {}
+        known_by_ext_id: dict[str, str] = {}
+        for episode in episodes:
+            episode_key_by_id[episode.id] = episode.episode_key
+            script_json = episode.script_json or {}
+            turns_text = " ".join(
+                str(turn.get("text", "")) for turn in (script_json.get("turns") or [])
+            )
+            candidates.append(
+                EpisodeMatchCandidate(
+                    episode_key=episode.episode_key,
+                    locale=episode.locale,
+                    headline_card=episode.headline_card or "",
+                    youtube_title=str(script_json.get("youtube_title") or ""),
+                    engagement_cta=str(script_json.get("engagement_cta") or ""),
+                    topic_title=episode.topic.title if episode.topic else "",
+                    script_text=turns_text,
+                )
+            )
+            for pub in episode.publications:
+                if pub.platform == normalized_platform and pub.external_video_id:
+                    known_by_ext_id[pub.external_video_id.strip()] = episode.episode_key
+
+        recent_snaps = self.metrics_repository.list_recent_platform_snapshots(
+            platform=normalized_platform,
+            limit=200,
+        )
+        for snap in recent_snaps:
+            ext_id = (snap.external_video_id or "").strip()
+            ep_key = episode_key_by_id.get(snap.episode_id)
+            if (
+                ext_id
+                and ext_id != "manual"
+                and not ext_id.startswith("csv_")
+                and ep_key
+                and ext_id not in known_by_ext_id
+            ):
+                known_by_ext_id[ext_id] = ep_key
+
+        preview_rows: list[dict[str, Any]] = []
+        matched_count = 0
+        for row in parsed.rows:
+            match = match_csv_row_to_episodes(row, candidates, known_by_ext_id)
+            if match.episode_key is not None:
+                matched_count += 1
+            preview_rows.append(
+                {
+                    "row_index": row.row_index,
+                    "video_title": row.video_title,
+                    "video_link": row.video_link,
+                    "external_video_id": row.external_video_id,
+                    "post_time": row.post_time,
+                    "views": row.views,
+                    "reach": row.reach,
+                    "likes": row.likes,
+                    "comments": row.comments,
+                    "shares": row.shares,
+                    "saves": row.saves,
+                    "avg_watch_seconds": row.avg_watch_seconds,
+                    "avg_view_pct": row.avg_view_pct,
+                    "matched_episode_key": match.episode_key,
+                    "matched_episode_headline": match.episode_headline,
+                    "matched_episode_locale": match.episode_locale,
+                    "match_reason": match.reason,
+                    "match_confidence": match.confidence,
+                }
+            )
+
+        return {
+            "filename": filename,
+            "platform": normalized_platform,
+            "is_channel_overview": False,
+            "warning": parsed.warning,
+            "total_rows": len(preview_rows),
+            "matched_rows": matched_count,
+            "unmatched_rows": len(preview_rows) - matched_count,
+            "rows": preview_rows,
+        }

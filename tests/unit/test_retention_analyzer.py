@@ -274,6 +274,8 @@ def test_analytics_routes_registered_on_app() -> None:
     assert "/analytics/overview" in paths
     assert "/analytics/episode/{episode_key}" in paths
     assert "/analytics/import" in paths
+    assert "/analytics/import/csv/preview" in paths
+    assert "/analytics/import/batch" in paths
 
 
 def test_compute_effective_avg_view_pct_falls_back_to_duration() -> None:
@@ -405,5 +407,112 @@ def test_build_llm_feedback_context_extracts_hooks_dropoffs_and_comments() -> No
         assert "Quero parte 2!" in strict_feedback["audience_comments"]
     finally:
         database_session.rollback()
+        request_context_var.reset(reset_token)
+        database_session.close()
+
+
+def test_csv_preview_batch_import_links_external_id_for_exact_rematch() -> None:
+    """Preview casa por texto/CTA, batch vincula `episode_publication`, e 2º preview dá 100%."""
+    from fastapi.testclient import TestClient
+
+    from src.config import get_settings
+    from src.constants import INTERNAL_TOKEN_HEADER
+
+    suffix = uuid4().hex[:8]
+    unique_phrase = f"aluguel na geladeira {suffix}"
+    database_session = SessionLocal()
+    context = Context(request_id="test-csv-roundtrip", db_session=database_session)
+    reset_token = request_context_var.set(context)
+    try:
+        topic = TopicRepository(context).create(
+            topic_data={
+                "title": f"Economia {unique_phrase}",
+                "summary": "Teste completo de importacao CSV plug-and-play.",
+                "source_urls": [f"https://exemplo.com/csv-{suffix}"],
+                "verified_facts": ["Fato verificado."],
+                "published_at": datetime.now(UTC),
+                "max_age_hours": 36,
+                "brand_safety_score": 0.95,
+                "friction_score": 0.9,
+                "global_appeal": True,
+                "dedup_fingerprint": sha256(suffix.encode()).hexdigest(),
+            },
+            status_enumerator=TopicStatus.QUALIFIED,
+        )
+        ep_repo = EpisodeRepository(context)
+        episode = ep_repo.create(topic.id, "pt-BR", "pytest")
+        episode.headline_card = f"Aluguel {suffix}"
+        episode.script_json = {
+            "engagement_cta": f"Quem mais alocou {unique_phrase}?",
+            "turns": [],
+        }
+        ep_repo.update_status(episode, EpisodeStatus.PUBLISHED, "Test setup", "pytest")
+        database_session.commit()
+
+        api_client = TestClient(app)
+        headers = {INTERNAL_TOKEN_HEADER: get_settings().internal_token}
+        ext_id = f"772408098{int(suffix[:4], 16) % 9000 + 1000}"
+        csv_body = (
+            '\ufeff"Time","Video title","Video link","Post time",'
+            '"Total likes","Total comments","Total shares","Total views"\n'
+            f'"29 December","#financetok #brasil Quem mais alocou {unique_phrase}? '
+            f'Comenta abaixo","https://www.tiktok.com/@mesadocaos3d/video/{ext_id}",'
+            '"27 December","3","1","2","155"\n'
+        ).encode()
+
+        # 1º preview: match automático por texto/CTA.
+        preview_1 = api_client.post(
+            "/analytics/import/csv/preview",
+            files={"file": ("Content.csv", csv_body, "text/csv")},
+            data={"platform": "tiktok"},
+            headers=headers,
+        )
+        assert preview_1.status_code == 200
+        row_1 = preview_1.json()["rows"][0]
+        assert row_1["external_video_id"] == ext_id
+        assert row_1["matched_episode_key"] == episode.episode_key
+        assert row_1["match_reason"] == "text_match"
+
+        # Batch import: persiste snapshot e vincula `external_video_id` na publicação.
+        batch = api_client.post(
+            "/analytics/import/batch",
+            json={
+                "items": [
+                    {
+                        "episode_key": episode.episode_key,
+                        "platform": "tiktok",
+                        "external_video_id": ext_id,
+                        "external_url": row_1["video_link"],
+                        "views": 155,
+                        "likes": 3,
+                        "comments": 1,
+                        "shares": 2,
+                        "saves": 0,
+                        "avg_watch_seconds": 0.0,
+                    }
+                ]
+            },
+            headers=headers,
+        )
+        assert batch.status_code == 201
+        assert batch.json()["imported_count"] == 1
+
+        # 2º preview (mesmo com legenda alterada): match exato 100% por `external_id`.
+        csv_changed_caption = (
+            '"Video title","Video link","Total views"\n'
+            f'"Nova legenda completamente diferente","https://www.tiktok.com/@mesadocaos3d/video/{ext_id}","299"\n'
+        ).encode()
+        preview_2 = api_client.post(
+            "/analytics/import/csv/preview",
+            files={"file": ("Content.csv", csv_changed_caption, "text/csv")},
+            data={"platform": "tiktok"},
+            headers=headers,
+        )
+        assert preview_2.status_code == 200
+        row_2 = preview_2.json()["rows"][0]
+        assert row_2["matched_episode_key"] == episode.episode_key
+        assert row_2["match_reason"] == "external_id"
+        assert row_2["match_confidence"] == 1.0
+    finally:
         request_context_var.reset(reset_token)
         database_session.close()

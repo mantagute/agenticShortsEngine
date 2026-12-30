@@ -2,11 +2,14 @@
 
 from typing import Annotated
 
-from fastapi import Query, status
+from fastapi import File, Form, Query, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from src.controllers.retention_analyzer import AnalyticsController
-from src.schemas.analytics_schema import PostAnalyticsImportSchema
+from src.schemas.analytics_schema import (
+    PostAnalyticsBatchImportSchema,
+    PostAnalyticsImportSchema,
+)
 
 
 class AnalyticsResource:
@@ -40,5 +43,36 @@ class AnalyticsResource:
         saved = controller.import_platform_snapshot(payload)
         return JSONResponse(
             content=saved,
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    async def on_post_import_csv_preview(
+        self,
+        file: Annotated[UploadFile, File(...)],
+        platform: Annotated[str, Form()] = "tiktok",
+    ) -> JSONResponse:
+        """Processa `POST /analytics/import/csv/preview` retornando linhas + auto-match."""
+        raw_bytes = await file.read()
+        raw_csv = raw_bytes.decode("utf-8", errors="replace")
+        controller = AnalyticsController()
+        preview = controller.preview_platform_csv(
+            raw_csv=raw_csv,
+            filename=file.filename or "upload.csv",
+            platform=platform,
+        )
+        return JSONResponse(
+            content=preview,
+            status_code=status.HTTP_200_OK,
+        )
+
+    def on_post_import_batch(
+        self,
+        payload: PostAnalyticsBatchImportSchema,
+    ) -> JSONResponse:
+        """Processa `POST /analytics/import/batch` em uma única transação atômica."""
+        controller = AnalyticsController()
+        result = controller.import_platform_snapshots_batch(payload)
+        return JSONResponse(
+            content=result,
             status_code=status.HTTP_201_CREATED,
         )

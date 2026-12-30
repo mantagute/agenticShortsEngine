@@ -164,6 +164,16 @@ def create_app() -> FastAPI:
         analytics_resource.on_post_import,
         methods=["POST"],
     )
+    application.add_api_route(
+        "/analytics/import/csv/preview",
+        analytics_resource.on_post_import_csv_preview,
+        methods=["POST"],
+    )
+    application.add_api_route(
+        "/analytics/import/batch",
+        analytics_resource.on_post_import_batch,
+        methods=["POST"],
+    )
     studio_auth_resource = StudioAuthResource()
     application.add_api_route(
         "/studio/auth/login",
