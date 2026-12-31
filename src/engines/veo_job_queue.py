@@ -147,3 +147,56 @@ def requeue_failed_veo_job(
         storage_root=storage_root,
     )
     return updated or manifest, None
+
+
+def recover_interrupted_veo_jobs(
+    storage_root: Path = Path("storage"),
+) -> list[dict[str, str]]:
+    """Recupera jobs presos em `PROCESSING` após reinício/deploy do worker.
+
+    Jobs com todos os clipes ainda presentes em disco voltam para `QUEUED`;
+    jobs sem clipes válidos são marcados como `FAILED` para não ficarem presos.
+    """
+    jobs_directory = _jobs_dir(storage_root)
+    recovered: list[dict[str, str]] = []
+    for candidate in sorted(jobs_directory.glob("*.json")):
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict) or data.get("status") != "PROCESSING":
+            continue
+        episode_key = str(data.get("episode_key", "")).strip()
+        if not episode_key:
+            continue
+
+        clip_paths = [Path(str(path_str)) for path_str in data.get("clip_paths", [])]
+        if clip_paths and all(clip_path.is_file() for clip_path in clip_paths):
+            update_veo_job(
+                episode_key,
+                status="QUEUED",
+                error=None,
+                storage_root=storage_root,
+            )
+            recovered.append(
+                {
+                    "episode_key": episode_key,
+                    "status": "QUEUED",
+                    "reason": "interrupted_processing",
+                }
+            )
+        else:
+            update_veo_job(
+                episode_key,
+                status="FAILED",
+                error="Interrupted during worker restart and source clips are missing.",
+                storage_root=storage_root,
+            )
+            recovered.append(
+                {
+                    "episode_key": episode_key,
+                    "status": "FAILED",
+                    "reason": "clips_missing",
+                }
+            )
+    return recovered

@@ -35,7 +35,11 @@ from src.controllers.veo_controller import VeoController
 from src.controllers.writers_room import WritersRoomController
 from src.database import Context, SessionLocal, request_context_var
 from src.engines.remotion_renderer import RemotionVisualRenderer
-from src.engines.veo_job_queue import list_queued_veo_jobs, update_veo_job
+from src.engines.veo_job_queue import (
+    list_queued_veo_jobs,
+    recover_interrupted_veo_jobs,
+    update_veo_job,
+)
 from src.errors import ProviderCallError
 from src.utils.config_loader import load_engine_settings
 from src.utils.logger import get_logger
@@ -88,6 +92,7 @@ def process_pending_veo_jobs(database_session: Session) -> list[dict[str, object
             shot_indices = list(raw_shot_indices)
 
         update_veo_job(episode_key, status="PROCESSING")
+        logger.info("Starting Veo job for '%s' (%d clips)", episode_key, len(raw_clips))
         try:
             controller = VeoController()
             result = controller.assemble_episode_clips(
@@ -103,6 +108,7 @@ def process_pending_veo_jobs(database_session: Session) -> list[dict[str, object
                 shot_indices=shot_indices,
             )
             update_veo_job(episode_key, status="DONE", result=result, error=None)
+            logger.info("Completed Veo job for '%s'", episode_key)
             if raw_clips:
                 upload_dir = raw_clips[0].parent
                 if "veo_uploads" in upload_dir.parts:
@@ -182,6 +188,13 @@ def run_worker_forever(run_once: bool = False, skip_curation: bool = False) -> N
     """Mantém o worker em loop contínuo com jitter (ou 1 rodada com `--once`)."""
     logger = get_logger(__name__)
     logger.info("Pipeline Worker started (run_once=%s)", run_once)
+    if not run_once:
+        recovered_veo_jobs = recover_interrupted_veo_jobs()
+        if recovered_veo_jobs:
+            logger.warning(
+                "Recovered interrupted Veo jobs on startup: %s",
+                json.dumps(recovered_veo_jobs),
+            )
 
     metrics_tz = ZoneInfo("America/Sao_Paulo")
     last_metrics_date: date | None = None

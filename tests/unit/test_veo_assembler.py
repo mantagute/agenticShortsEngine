@@ -18,6 +18,7 @@ from src.engines.veo_job_queue import (
     enqueue_veo_job,
     list_queued_veo_jobs,
     read_veo_job,
+    recover_interrupted_veo_jobs,
     requeue_failed_veo_job,
     update_veo_job,
 )
@@ -332,3 +333,98 @@ def test_veo_controller_uses_shot_indices_for_metadata_resolution() -> None:
     assert "Turno numero 0" in text_0
     assert speaker_2 == "caotico"
     assert "Turno numero 2" in text_2
+
+
+def test_recover_interrupted_veo_jobs(tmp_path: Path) -> None:
+    """Recupera jobs presos em `PROCESSING` após restart sem tocar nos demais estados."""
+    clip = tmp_path / "shot_00.mp4"
+    clip.write_bytes(b"mp4")
+    missing_clip = tmp_path / "gone.mp4"
+
+    enqueue_veo_job("ep-recover-ok", [clip], {}, storage_root=tmp_path)
+    update_veo_job("ep-recover-ok", status="PROCESSING", error="stale", storage_root=tmp_path)
+
+    enqueue_veo_job("ep-recover-missing", [missing_clip], {}, storage_root=tmp_path)
+    update_veo_job("ep-recover-missing", status="PROCESSING", storage_root=tmp_path)
+
+    enqueue_veo_job("ep-queued", [clip], {}, storage_root=tmp_path)
+
+    enqueue_veo_job("ep-done", [clip], {}, storage_root=tmp_path)
+    update_veo_job("ep-done", status="DONE", result={"ok": True}, storage_root=tmp_path)
+
+    enqueue_veo_job("ep-failed", [clip], {}, storage_root=tmp_path)
+    update_veo_job("ep-failed", status="FAILED", error="ffmpeg exit 1", storage_root=tmp_path)
+
+    (tmp_path / "veo_jobs" / "corrupt.json").write_text("{bad", encoding="utf-8")
+
+    recovered = recover_interrupted_veo_jobs(storage_root=tmp_path)
+    assert recovered == [
+        {
+            "episode_key": "ep-recover-missing",
+            "status": "FAILED",
+            "reason": "clips_missing",
+        },
+        {
+            "episode_key": "ep-recover-ok",
+            "status": "QUEUED",
+            "reason": "interrupted_processing",
+        },
+    ]
+
+    ok_job = read_veo_job("ep-recover-ok", storage_root=tmp_path)
+    assert ok_job is not None and ok_job["status"] == "QUEUED" and ok_job["error"] is None
+
+    missing_job = read_veo_job("ep-recover-missing", storage_root=tmp_path)
+    assert missing_job is not None and missing_job["status"] == "FAILED"
+    assert missing_job["error"]
+
+    queued_job = read_veo_job("ep-queued", storage_root=tmp_path)
+    assert queued_job is not None and queued_job["status"] == "QUEUED"
+
+    done_job = read_veo_job("ep-done", storage_root=tmp_path)
+    assert done_job is not None and done_job["status"] == "DONE"
+    assert done_job["result"] == {"ok": True}
+
+    failed_job = read_veo_job("ep-failed", storage_root=tmp_path)
+    assert failed_job is not None and failed_job["status"] == "FAILED"
+    assert failed_job["error"] == "ffmpeg exit 1"
+
+
+def test_run_worker_forever_recovers_veo_jobs_only_in_daemon_mode() -> None:
+    """Executa recuperação de jobs Veo no startup apenas quando `run_once=False`."""
+    from unittest.mock import patch
+
+    import pytest
+
+    from src.workers.pipeline_worker import run_worker_forever
+
+    class _StopLoopError(RuntimeError):
+        pass
+
+    cycle_stub = {
+        "curated_topic": None,
+        "veo_jobs_processed": 0,
+        "work_item": None,
+        "publications_attempted": 0,
+        "storage_cleaned": [],
+    }
+
+    with (
+        patch(
+            "src.workers.pipeline_worker.recover_interrupted_veo_jobs",
+            return_value=[],
+        ) as recover_mock,
+        patch("src.workers.pipeline_worker.run_single_cycle", return_value=cycle_stub),
+        patch("src.workers.pipeline_worker.capture_metrics_now") as metrics_mock,
+    ):
+        metrics_mock.return_value = {
+            "video_snapshots_created": 0,
+            "audience_snapshots_created": 0,
+        }
+        run_worker_forever(run_once=True)
+        recover_mock.assert_not_called()
+
+        with patch("src.workers.pipeline_worker.time.sleep", side_effect=_StopLoopError()):
+            with pytest.raises(_StopLoopError):
+                run_worker_forever(run_once=False)
+        recover_mock.assert_called_once_with()
