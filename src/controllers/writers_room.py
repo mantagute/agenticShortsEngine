@@ -143,6 +143,7 @@ class WritersRoomController(BaseController):
             locale_config=locale_config,
         )
 
+        validated_script.narrative_mode = "shared_location"
         validated_script.veo_location_prompt = compile_location_plate_prompt(
             validated_script,
             episode.locale,
@@ -225,6 +226,7 @@ class WritersRoomController(BaseController):
                     exc,
                 )
 
+        script.narrative_mode = "shared_location"
         script.veo_location_prompt = compile_location_plate_prompt(script, episode.locale)
         script.veo_shots = compile_veo_shots(script, episode.locale)
         episode.script_json = script.model_dump()
@@ -241,13 +243,12 @@ class WritersRoomController(BaseController):
             "You are the 3D Cinematography Director for a Pixar-style satirical economic "
             "debate series. Given an existing script, enrich each turn with concrete, "
             "lived-in real-world visual storytelling (NEVER a static podcast desk!). "
-            "PREFER narrative_mode='shared_location' so all 3 characters collide together "
+            "ALWAYS use narrative_mode='shared_location' so all 3 characters collide together "
             "in ONE continuous, hyper-realistic everyday location tied to the story (e.g., "
             "Brazilian supermarket aisle, neighborhood cafe, construction sidewalk, or "
-            "bank/clinic queue) using waist-up two-shot/three-shot framing with expressive "
-            "reactions and authentic local props; vary the location across episodes rather "
-            "than jumping locations mid-episode. Only use 'parallel_worlds' when the story "
-            "explicitly demands separate venues. For `shared_location`, repeat the EXACT "
+            "bank/clinic queue) using waist-up two-shot framing with expressive reactions; "
+            "vary the location across episodes rather than jumping locations mid-episode. "
+            "For `shared_location`, repeat the EXACT "
             "same `scene_setting` string across every turn. Describe ONE single continuous "
             "physical room (NEVER split-screen, collage, side-by-side, or two locations in "
             "one frame). ALWAYS write `scene_setting` "
@@ -365,11 +366,10 @@ class WritersRoomController(BaseController):
             "`caotico` pitching a ridiculous loophole/callback or `intelectual` accidentally "
             "exposing their own hypocrisy. NEVER a serious or preachy moral speech from `ira`.\n"
             "6. serialized_novela_direction: design a 60s+ grounded economic mini-drama "
-            "(NOT generic AI slop). Pick narrative_mode='parallel_worlds' (intelectual "
-            "pitching a client in a glass office/cafe, ira in a street protest or crowded "
-            "market, caotico on a construction site/bus stop colliding at the climax) OR "
-            "'shared_location' (all 3 meeting inside one vivid real-world spot tied to "
-            "the news). Also plan cliffhanger_hook (setup for Part 2) and loop_bridge (how "
+            "(NOT generic AI slop). ALWAYS set narrative_mode='shared_location' (all 3 "
+            "characters colliding in ONE single continuous real-world spot tied to the "
+            "news — never split-screen, never parallel_worlds). Also plan cliffhanger_hook "
+            "(setup for Part 2) and loop_bridge (how "
             "the final beat flows seamlessly back into Turn 0 for infinite replay loop).\n"
             "Return JSON with keys: headline_card (punchy, <= 72 chars, 100% natural in the "
             "target language with zero English calques), bgm_mood, narrative_mode, "
@@ -445,11 +445,10 @@ class WritersRoomController(BaseController):
             "12. Keep headline_card punchy and <= 72 characters. Keep the JSON speaker field "
             "strictly 'intelectual', 'ira', or 'caotico'. Aim for 8-9 snappy turns (~125-145 "
             "total words, 14-17 words per turn) so 8s Veo clips cross 60s+ for TikTok "
-            "monetization. Also include top-level `narrative_mode` (prefer "
+            "monetization. Also include top-level `narrative_mode` (ALWAYS "
             "'shared_location' — one continuous lived-in everyday location per episode with "
-            "the 3 characters physically interacting in two-shots/three-shots and authentic "
-            "local props, varying locations from episode to episode; use 'parallel_worlds' "
-            "only when the story explicitly demands separate venues), `part_number` (1), "
+            "two-shot framing and authentic local context, varying locations from episode "
+            "to episode), `part_number` (1), "
             "`cliffhanger_hook`, `loop_bridge`, and "
             "on EVERY turn include concise ENGLISH-only `scene_setting` + `physical_action` "
             "(even for `pt-BR` episodes — NEVER Portuguese!) showing the characters LIVING "
@@ -557,8 +556,8 @@ class WritersRoomController(BaseController):
             "NOT a dry newspaper headline). Set `engagement_cta` to 1 short provocative question "
             f"100% in {locale_config.language_name} (ZERO words from any other language) to "
             f"spark comments (e.g. {cta_example}).\n"
-            "13. Grounded 3D Cinema & Loop Direction: preserve `narrative_mode` "
-            "('parallel_worlds' or 'shared_location'), `part_number` (1 or 2), "
+            "13. Grounded 3D Cinema & Loop Direction: set `narrative_mode` strictly to "
+            "'shared_location', preserve `part_number` (1 or 2), "
             "`cliffhanger_hook` (Part 2 teaser), `loop_bridge` (how the finale loops back "
             "into Turn 0), and concise English `scene_setting` + `physical_action` on every "
             "turn (lived-in real environments tied to the news, NEVER a static podcast desk, "

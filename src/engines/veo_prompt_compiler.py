@@ -82,9 +82,26 @@ _CONFLICTING_SIGN_RE = re.compile(
 _CONFLICTING_ACTION_TERMS_RE = re.compile(
     r"\b(?:patagonia|fleece|sarja|camisa|colete|vest|jacket|shirt|turtleneck|corduroy|"
     r"burrito|fries|batata|saleiro|salt\s+shaker|peanut|amendoim|avocado|toast|ketchup|"
-    r"hot\s+sauce|fork|garfo|plate|travessa|shaker|napkin|guardanapo|bill|receipt)\b",
+    r"hot\s+sauce|fork|garfo|plate|travessa|shaker|napkin|guardanapo|bill|receipt|"
+    r"across\s+the\s+screen|split[\s-]?screen)\b",
     re.IGNORECASE,
 )
+
+# Guia fonético positivo para siglas/jargões em falas `pt-BR` (evita "Ceéu" para CEO).
+PT_BR_ACRONYM_PRONUNCIATIONS: dict[str, str] = {
+    "CEO": '"see-ee-oh"',
+    "AI": '"ay-eye"',
+    "IA": '"ee-ah"',
+    "CLT": '"seh-eh-lee-teh"',
+    "PJ": '"peh-zhoh-tah"',
+    "MEI": '"may"',
+    "KPI": '"kay-pee-eye"',
+    "ROI": '"hoy"',
+    "IPO": '"eye-pee-oh"',
+    "MVP": '"em-vee-pee"',
+    "B2B": '"bee-too-bee"',
+    "SaaS": '"sass"',
+}
 
 
 @dataclass(frozen=True)
@@ -282,6 +299,18 @@ def _sanitize_physical_action(
     return cleaned[0].lower() + cleaned[1:] if len(cleaned) > 1 else cleaned.lower()
 
 
+def _build_pt_br_pronunciation_note(text: str) -> str:
+    """Adiciona dica fonética positiva para jargões em inglês e siglas em `pt-BR`."""
+    cues: list[str] = []
+    for acronym, phonetic in PT_BR_ACRONYM_PRONUNCIATIONS.items():
+        if re.search(rf"(?<!\w){re.escape(acronym)}(?!\w)", text, flags=re.IGNORECASE):
+            cues.append(f"{acronym} as {phonetic}")
+    base = " Use natural Brazilian pronunciation for English tech/business loanwords and acronyms."
+    if cues:
+        return f"{base} Pronounce {', '.join(cues)}."
+    return base
+
+
 def _detect_reference_ingredients(
     speaker: SpeakerId,
     listener: SpeakerId | None,
@@ -458,6 +487,9 @@ def compile_veo_shots(
                     " Final breath holds a quick beat to loop smoothly into the opening."
                 )
 
+        pronunciation_note = (
+            _build_pt_br_pronunciation_note(turn.text) if locale_key == "pt-BR" else ""
+        )
         if has_listener and listener is not None:
             listener_anchor = listener.short_visual_anchor
             listener_label = listener_anchor[0].upper() + listener_anchor[1:]
@@ -466,7 +498,7 @@ def compile_veo_shots(
                 f"{profile.display_name}) speaks clear {language_label} "
                 f'({profile.vocal_signature}): "{turn.text.strip()}". '
                 f"{listener_label} (on the right, {listener.display_name}) keeps their mouth "
-                "closed and stays silent. "
+                f"closed and stays silent.{pronunciation_note} "
                 "SFX: subtle realistic room sound. "
                 "Ambient noise: soft natural room tone. "
                 "No background music, no subtitles, no text, no watermarks."
@@ -474,7 +506,8 @@ def compile_veo_shots(
         else:
             audio_block = (
                 f"Dialogue: ONLY {profile.short_visual_anchor} ({profile.display_name}) speaks "
-                f'clear {language_label} ({profile.vocal_signature}): "{turn.text.strip()}". '
+                f'clear {language_label} ({profile.vocal_signature}): "{turn.text.strip()}".'
+                f"{pronunciation_note} "
                 "SFX: subtle realistic room sound. "
                 "Ambient noise: soft natural room tone. "
                 "No background music, no subtitles, no text, no watermarks."

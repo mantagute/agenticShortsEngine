@@ -477,3 +477,30 @@ def test_compile_veo_shots_rejects_split_screen_and_collage_settings() -> None:
     assert len({shot.scene_setting for shot in shots}) == 1
     assert all("split-screen" not in shot.veo_prompt.lower() for shot in shots)
     assert all("grocery store aisle" in shot.veo_prompt.lower() for shot in shots)
+
+
+def test_pt_br_pronunciation_note_handles_ceo_without_changing_subtitles() -> None:
+    """Adiciona dica fonética para jargões/siglas em `pt-BR` sem alterar `spoken_dialogue`."""
+    script = _build_parallel_worlds_pt_script()
+    script.turns[0].text = "Esse CEO de startup tá cobrando caro só pra abrir um aplicativo."
+
+    pt_shots = compile_veo_shots(script, locale="pt-BR")
+    en_shots = compile_veo_shots(script, locale="en-US")
+
+    assert "CEO" in pt_shots[0].spoken_dialogue
+    assert "natural Brazilian pronunciation" in pt_shots[0].veo_prompt
+    assert 'Pronounce CEO as "see-ee-oh".' in pt_shots[0].veo_prompt
+    assert "natural Brazilian pronunciation" not in en_shots[0].veo_prompt
+
+
+def test_compile_veo_shots_sanitizes_across_the_screen_action() -> None:
+    """Remove artefatos de split-screen (`across the screen`) em `physical_action`."""
+    script = _build_parallel_worlds_pt_script()
+    script.narrative_mode = "shared_location"
+    script.turns[0].physical_action = "scowls across the screen while gesturing sharply"
+
+    shots = compile_veo_shots(script, locale="en-US")
+
+    assert "across the screen" not in shots[0].veo_prompt.lower()
+    assert len(shots[0].reference_ingredients) == 2
+    assert "medium two-shot" in shots[0].veo_prompt.lower()
