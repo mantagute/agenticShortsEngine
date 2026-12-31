@@ -63,6 +63,13 @@ _NON_ENGLISH_ACTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Rejeita composições multi-painel (`split-screen`, `collage`, etc.) em `scene_setting`.
+_INVALID_SETTING_COMPOSITION_RE = re.compile(
+    r"\b(?:split[\s-]?screen|side[\s-]?by[\s-]?side|collage|diptych|montage|"
+    r"grid\s+of|divided\s+(?:screen|frame|into\s+two))\b",
+    re.IGNORECASE,
+)
+
 # Remove frases que conflitam com `no signs` ou forçam o Veo a reiluminar o cenário.
 _CONFLICTING_SIGN_RE = re.compile(
     r",?\s*(?:with|featuring|and)?\s*(?:a\s+)?(?:flickering|flashing|blinking|glowing)?\s*"
@@ -247,7 +254,10 @@ def _sanitize_scene_setting(raw_setting: str | None, fallback_setting: str) -> s
     if not raw_setting or not raw_setting.strip():
         return fallback_setting
     cleaned = _clean_sentence_fragment(raw_setting)
-    if _NON_ENGLISH_ACTION_RE.search(cleaned):
+    if (
+        _NON_ENGLISH_ACTION_RE.search(cleaned)
+        or _INVALID_SETTING_COMPOSITION_RE.search(cleaned)
+    ):
         return fallback_setting
     stripped = _CONFLICTING_SIGN_RE.sub("", cleaned)
     stripped = _clean_sentence_fragment(stripped)

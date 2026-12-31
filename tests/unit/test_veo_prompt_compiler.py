@@ -457,3 +457,23 @@ def test_compile_veo_shots_sanitizes_pt_drift_locks_scene_and_anchors_speaker() 
     assert "burrito" not in shots[3].veo_prompt.lower()
     assert "fries" not in shots[5].veo_prompt.lower()
     assert "diner bill" not in shots[6].veo_prompt.lower()
+
+
+def test_compile_veo_shots_rejects_split_screen_and_collage_settings() -> None:
+    """Rejeita `split-screen`/`collage` em `scene_setting` e cai no cenário único padrão."""
+    script = _build_parallel_worlds_pt_script()
+    script.narrative_mode = "shared_location"
+    for turn in script.turns:
+        turn.scene_setting = (
+            "A minimalist split-screen connecting a sleek urban coffee shop "
+            "and a cluttered bedroom."
+        )
+
+    location_prompt = compile_location_plate_prompt(script, locale="en-US")
+    shots = compile_veo_shots(script, locale="en-US")
+
+    assert "split-screen" not in location_prompt.lower()
+    assert "grocery store aisle" in location_prompt.lower()
+    assert len({shot.scene_setting for shot in shots}) == 1
+    assert all("split-screen" not in shot.veo_prompt.lower() for shot in shots)
+    assert all("grocery store aisle" in shot.veo_prompt.lower() for shot in shots)
