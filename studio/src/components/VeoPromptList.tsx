@@ -231,6 +231,11 @@ export function VeoPromptList({
                       </a>
                     </span>
                   ))}
+                  {shot.reference_ingredients.length === 2 && (
+                    <span className={styles.ingredientPill}>
+                      3: Cenário (Passo 0)
+                    </span>
+                  )}
                 </div>
 
                 <p className={styles.dialogueQuote}>“{shot.spoken_dialogue}”</p>

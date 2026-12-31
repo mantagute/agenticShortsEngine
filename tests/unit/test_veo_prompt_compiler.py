@@ -329,9 +329,10 @@ def test_compile_veo_shots_defaults_to_shared_location_soap_opera() -> None:
         assert "medium two-shot" in prompt_lower
         assert "stays silent" in prompt_lower
         assert "dialogue:" in prompt_lower
-        assert "supermarket beverage aisle" in prompt_lower
-    assert "reference location plate" in prompt_lower
-    assert "keeps their mouth closed and stays silent" in prompt_lower
+        assert "attached background reference image (reference image 3)" in prompt_lower
+        assert "supermarket beverage aisle" not in prompt_lower
+        assert "shopping cart" not in prompt_lower
+        assert "keeps their mouth closed and stays silent" in prompt_lower
 
 
 def test_compile_veo_shots_sanitizes_pt_drift_locks_scene_and_anchors_speaker() -> None:
@@ -475,8 +476,14 @@ def test_compile_veo_shots_rejects_split_screen_and_collage_settings() -> None:
     assert "split-screen" not in location_prompt.lower()
     assert "grocery store aisle" in location_prompt.lower()
     assert len({shot.scene_setting for shot in shots}) == 1
+    assert "grocery store aisle" in shots[0].scene_setting.lower()
     assert all("split-screen" not in shot.veo_prompt.lower() for shot in shots)
-    assert all("grocery store aisle" in shot.veo_prompt.lower() for shot in shots)
+    assert all(
+        "attached background reference image (reference image 3)" in shot.veo_prompt.lower()
+        for shot in shots
+    )
+    assert all("grocery store aisle" not in shot.veo_prompt.lower() for shot in shots)
+    assert all("shopping cart" not in shot.veo_prompt.lower() for shot in shots)
 
 
 def test_pt_br_pronunciation_note_handles_ceo_without_changing_subtitles() -> None:
@@ -504,3 +511,90 @@ def test_compile_veo_shots_sanitizes_across_the_screen_action() -> None:
     assert "across the screen" not in shots[0].veo_prompt.lower()
     assert len(shots[0].reference_ingredients) == 2
     assert "medium two-shot" in shots[0].veo_prompt.lower()
+
+
+def test_compile_veo_shots_en_us_binds_all_three_reference_images_and_male_voice() -> None:
+    """Garante binding `reference image 1/2/3` em `blocking` e `Dialogue:` e voz de River."""
+    script = _build_parallel_worlds_pt_script()
+    script.narrative_mode = "shared_location"
+
+    shots = compile_veo_shots(script, locale="en-US")
+    first_prompt = shots[0].veo_prompt
+
+    assert "(reference image 1, the young man with wavy dark hair" in first_prompt
+    assert "(reference image 2," in first_prompt
+    assert "attached background reference image (reference image 3)" in first_prompt
+    assert "Silent listener:" in first_prompt
+    assert "does NOT speak, keeps their mouth closed and stays silent the entire clip." in (
+        first_prompt
+    )
+    assert "young American male voice with deadpan conviction" in first_prompt
+
+
+def test_pick_listener_matches_en_us_roast_nickname_and_prefers_prev_speaker() -> None:
+    """Resolve ouvinte por apelido (`podcast bro` -> Brad) e turno anterior (`prev_speaker`)."""
+    script = _build_parallel_worlds_pt_script()
+    script.narrative_mode = "shared_location"
+    en_turns = [
+        (
+            "ira",
+            "Claiming Snapchat paying 350 million dollars and locking teens out is laundering.",
+        ),
+        (
+            "intelectual",
+            "River, by capping daily use they execute inventory rotation driving scarcity.",
+        ),
+        ("ira", "Scarcity, podcast bro? Attention spans got fried and that cash is hush money."),
+        (
+            "caotico",
+            "Honestly, River, a 90-minute limit lets me stare blankly at my wall guilt-free.",
+        ),
+        (
+            "intelectual",
+            "See? Steve gets it. Artificial scarcity drives high-yield engagement windows.",
+        ),
+        ("ira", "It is a court-mandated babysitter because their feed controls proved predatory."),
+        ("caotico", "Predatory is strong, River. I will just watch my ceiling fan spin instead."),
+        ("intelectual", "Precisely. Steve is pioneering offline mindfulness we can monetize soon."),
+    ]
+    for turn, (spk, txt) in zip(script.turns, en_turns, strict=True):
+        turn.speaker = spk
+        turn.text = txt
+        turn.physical_action = None
+
+    shots = compile_veo_shots(script, locale="en-US")
+
+    # Shot 3 (turn 2): "podcast bro" deve selecionar Brad (`intelectual`), não Steve.
+    assert shots[2].reference_ingredients == ["ira", "intelectual"]
+    # Shot 6 (turn 5): responde ao turno 4 de Brad -> deve selecionar Brad (`intelectual`).
+    assert shots[5].reference_ingredients == ["ira", "intelectual"]
+
+
+def test_compile_veo_shots_sanitizes_english_mouth_blocking_props_and_peer_names() -> None:
+    """Remove ações que bloqueiam boca, móveis/props não anexados, frame/portrait e nomes."""
+    script = _build_parallel_worlds_pt_script()
+    script.narrative_mode = "shared_location"
+    actions = [
+        "River crosses arms tightly and rolls eyes at Brad's corporate jargon.",
+        "Steve leans back lazily in a gaming chair, holding an empty cereal bowl upside down.",
+        "River leans forward and points aggressively at the video frame.",
+        "Steve tilts head upward, dramatically imitating a melancholy historical portrait.",
+        "Brad nods approvingly while taking a deliberate sip from a glass bottle of water.",
+        "River bursts into dry laughter and shakes head in absolute disbelief.",
+        "gesturing warmly with open hands while keeping focus",
+        "gesturing calmly with open hands toward the peer",
+    ]
+    for turn, action in zip(script.turns, actions, strict=True):
+        turn.physical_action = action
+
+    shots = compile_veo_shots(script, locale="en-US")
+
+    assert "brad's corporate jargon" not in shots[0].physical_action.lower()
+    assert "gaming chair" not in shots[1].physical_action.lower()
+    assert "cereal bowl" not in shots[1].physical_action.lower()
+    assert "video frame" not in shots[2].physical_action.lower()
+    assert "historical portrait" not in shots[3].physical_action.lower()
+    assert "sip" not in shots[4].physical_action.lower()
+    assert "glass bottle" not in shots[4].physical_action.lower()
+    assert "laughter" not in shots[5].physical_action.lower()
+

@@ -78,14 +78,68 @@ _CONFLICTING_SIGN_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Evita ações que contradizem a Character Sheet ou inventam props aleatórios a cada shot.
+# Evita ações que contradizem a Character Sheet, bloqueiam a boca ou inventam props/móveis.
 _CONFLICTING_ACTION_TERMS_RE = re.compile(
     r"\b(?:patagonia|fleece|sarja|camisa|colete|vest|jacket|shirt|turtleneck|corduroy|"
     r"burrito|fries|batata|saleiro|salt\s+shaker|peanut|amendoim|avocado|toast|ketchup|"
     r"hot\s+sauce|fork|garfo|plate|travessa|shaker|napkin|guardanapo|bill|receipt|"
-    r"across\s+the\s+screen|split[\s-]?screen)\b",
+    r"across\s+the\s+screen|split[\s-]?screen|"
+    r"sip|sips|sipping|drink|drinks|drinking|eat|eats|eating|bite|bites|biting|"
+    r"chew|chews|chewing|swallow|cough|yawn|laugh|laughs|laughing|laughter|"
+    r"giggle|chuckle|snicker|cackle|"
+    r"gaming\s+chair|chair|sofa|couch|bed|desk|table|counter|bowl|cereal|bottle|"
+    r"water|glass|mug|cup|coffee|latte|matcha|beer|wine|cocktail|coaster|"
+    r"smartphone|phone|laptop|tablet|screen|monitor|video\s+frame|portrait|mirror|"
+    r"sunglasses|helmet|backpack)\b",
     re.IGNORECASE,
 )
+
+# Apelidos de provocações das personas (espelha `config/personas/*.yaml`) para resolver ouvinte.
+PEER_ROAST_NICKNAMES: dict[str, dict[SpeakerId, tuple[str, ...]]] = {
+    "pt-BR": {
+        "intelectual": (
+            "ceo de mei",
+            "playboy de colete",
+            "coach de linkedin",
+            "herdeiro de startup",
+        ),
+        "ira": (
+            "militante de ecobag",
+            "colunista de sarau",
+            "fiscal de boleto",
+            "palestrinha de humanas",
+        ),
+        "caotico": (
+            "afegão médio",
+            "afegao medio",
+            "clt cansado",
+            "guerreiro do busão",
+            "guerreiro do busao",
+            "gênio do atalho",
+            "genio do atalho",
+        ),
+    },
+    "en-US": {
+        "intelectual": (
+            "trust-fund founder",
+            "patagonia vest bro",
+            "linkedin lunatic",
+            "podcast bro",
+        ),
+        "ira": (
+            "tote-bag activist",
+            "brooklyn essay bro",
+            "doomscroll philosopher",
+            "coffee-shop lecturer",
+        ),
+        "caotico": (
+            "average joe",
+            "9-to-5 npc",
+            "bare-minimum legend",
+            "shortcut strategist",
+        ),
+    },
+}
 
 # Guia fonético positivo para siglas/jargões em falas `pt-BR` (evita "Ceéu" para CEO).
 PT_BR_ACRONYM_PRONUNCIATIONS: dict[str, str] = {
@@ -142,7 +196,7 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
         "ira": VeoCharacterProfile(
             display_name="Sol",
             short_visual_anchor=(
-                "the person with wavy dark hair and a charcoal corduroy jacket with pins"
+                "the young man with wavy dark hair and a charcoal corduroy jacket with pins"
             ),
             visual_traits=(
                 "Pixar-style 3D young Brazilian critic with wavy dark hair and subtle red "
@@ -150,7 +204,7 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
                 "jacket with red circle and gold triangle pins, canvas tote strap"
             ),
             vocal_signature=(
-                "sharp, energetic, fast-paced Brazilian voice dripping with dry irony"
+                "sharp, energetic, fast-paced young Brazilian male voice dripping with dry irony"
             ),
             default_setting=(
                 "Sunlit downtown São Paulo street corner and quiet sidewalk cafe facade "
@@ -204,7 +258,7 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
         "ira": VeoCharacterProfile(
             display_name="River",
             short_visual_anchor=(
-                "the person with wavy dark hair and a charcoal corduroy jacket with pins"
+                "the young man with wavy dark hair and a charcoal corduroy jacket with pins"
             ),
             visual_traits=(
                 "Pixar-style 3D young American critic with wavy dark hair and subtle red "
@@ -212,7 +266,7 @@ VEO_CHARACTER_BIBLE: dict[str, dict[SpeakerId, VeoCharacterProfile]] = {
                 "jacket with red circle and gold triangle pins, canvas tote strap"
             ),
             vocal_signature=(
-                "sharp, brisk, sarcastic young American voice with deadpan conviction"
+                "sharp, brisk, sarcastic young American male voice with deadpan conviction"
             ),
             default_setting=(
                 "Lively Brooklyn urban street corner outside a neighborhood grocery store "
@@ -285,8 +339,9 @@ def _sanitize_physical_action(
     raw_action: str | None,
     display_name: str,
     fallback_idx: int,
+    cast_names: tuple[str, ...] = (),
 ) -> str:
-    """Remove português, roupas conflitantes e props aleatórios de `physical_action`."""
+    """Remove português, roupas conflitantes, props/móveis e nomes de outros personagens."""
     fallback = SPEAKER_EXPRESSIVE_GESTURES[fallback_idx % len(SPEAKER_EXPRESSIVE_GESTURES)]
     if not raw_action or not raw_action.strip():
         return fallback
@@ -296,6 +351,9 @@ def _sanitize_physical_action(
         return fallback
     if _NON_ENGLISH_ACTION_RE.search(cleaned) or _CONFLICTING_ACTION_TERMS_RE.search(cleaned):
         return fallback
+    for name in cast_names:
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", cleaned, flags=re.IGNORECASE):
+            return fallback
     return cleaned[0].lower() + cleaned[1:] if len(cleaned) > 1 else cleaned.lower()
 
 
@@ -341,26 +399,58 @@ def _pick_listener(
     script: EpisodeScriptSchema,
     turn_idx: int,
     bible: dict[SpeakerId, VeoCharacterProfile] | None = None,
+    locale_key: str = "pt-BR",
 ) -> SpeakerId | None:
-    """Escolhe quem é citado diretamente na fala; caso contrário, próximo ou anterior."""
+    """Escolhe ouvinte por nome/apelido na fala, ação física, turno anterior ou próximo."""
     turn = script.turns[turn_idx]
     speaker = turn.speaker
     if bible is not None:
         text = turn.text
+        nicknames_by_peer = PEER_ROAST_NICKNAMES.get(locale_key, {})
+        earliest_match: tuple[int, SpeakerId] | None = None
         for peer_id in ALL_CAST:
             if peer_id == speaker:
                 continue
-            peer_name = bible[peer_id].display_name
-            if re.search(rf"(?<!\w){re.escape(peer_name)}(?!\w)", text, flags=re.IGNORECASE):
-                return peer_id
-    if turn_idx + 1 < len(script.turns):
-        next_speaker = script.turns[turn_idx + 1].speaker
-        if next_speaker != speaker:
-            return next_speaker
+            candidates = (bible[peer_id].display_name, *nicknames_by_peer.get(peer_id, ()))
+            for candidate in candidates:
+                match = re.search(
+                    rf"(?<!\w){re.escape(candidate)}(?!\w)",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+                if match is not None and (
+                    earliest_match is None or match.start() < earliest_match[0]
+                ):
+                    earliest_match = (match.start(), peer_id)
+        if earliest_match is not None:
+            return earliest_match[1]
+
+        if turn.physical_action:
+            action_match: tuple[int, SpeakerId] | None = None
+            for peer_id in ALL_CAST:
+                if peer_id == speaker:
+                    continue
+                peer_name = bible[peer_id].display_name
+                match = re.search(
+                    rf"(?<!\w){re.escape(peer_name)}(?!\w)",
+                    turn.physical_action,
+                    flags=re.IGNORECASE,
+                )
+                if match is not None and (
+                    action_match is None or match.start() < action_match[0]
+                ):
+                    action_match = (match.start(), peer_id)
+            if action_match is not None:
+                return action_match[1]
+
     if turn_idx - 1 >= 0:
         prev_speaker = script.turns[turn_idx - 1].speaker
         if prev_speaker != speaker:
             return prev_speaker
+    if turn_idx + 1 < len(script.turns):
+        next_speaker = script.turns[turn_idx + 1].speaker
+        if next_speaker != speaker:
+            return next_speaker
     return None
 
 
@@ -424,6 +514,7 @@ def compile_veo_shots(
             turn.physical_action,
             profile.display_name,
             idx,
+            cast_names=tuple(p.display_name for p in bible.values()),
         )
 
         if idx == 0:
@@ -433,7 +524,12 @@ def compile_veo_shots(
         else:
             transition_type = "jump_cut"
 
-        listener_candidate = _pick_listener(script, idx, bible=bible)
+        listener_candidate = _pick_listener(
+            script,
+            idx,
+            bible=bible,
+            locale_key=locale_key,
+        )
         ingredients = _detect_reference_ingredients(
             speaker=turn.speaker,
             listener=listener_candidate,
@@ -449,22 +545,30 @@ def compile_veo_shots(
             else "Static tripod 9:16 Pixar-style 3D waist-up medium close-up, shallow depth of "
             "field."
         )
-        blocking = (
-            f"On the left, {profile.display_name} ({profile.visual_traits}) {physical_action}."
-        )
         listener: VeoCharacterProfile | None = None
         if has_listener:
             listener = bible[ingredients[1]]
             posture = SILENT_LISTENER_POSTURES[idx % len(SILENT_LISTENER_POSTURES)]
-            blocking += (
-                f" On the right, {listener.display_name} ({listener.visual_traits}) {posture}."
+            blocking = (
+                f"On the left, {profile.display_name} (reference image 1, "
+                f"{profile.short_visual_anchor}) speaks directly to {listener.display_name} "
+                f"({physical_action}). "
+                f"On the right, {listener.display_name} (reference image 2, "
+                f"{listener.short_visual_anchor}) stays completely silent with lips closed "
+                f"({posture})."
+            )
+        else:
+            blocking = (
+                f"On the left, {profile.display_name} ({profile.visual_traits}) {physical_action}."
             )
 
         if narrative_mode == "shared_location":
             context = (
-                "Exact same static background, lighting, and camera height as the reference "
-                f"location plate: {scene_setting}, under steady recessed lights on a plain "
-                "bare ceiling."
+                "Setting: Both characters are placed inside the exact empty environment "
+                "shown in the attached background reference image (reference image 3), "
+                "matching its exact layout, walls, furniture, warm consistent lighting, "
+                "and camera height with a completely static background and clean top "
+                "headroom."
             )
         else:
             context = (
@@ -494,11 +598,12 @@ def compile_veo_shots(
             listener_anchor = listener.short_visual_anchor
             listener_label = listener_anchor[0].upper() + listener_anchor[1:]
             audio_block = (
-                f"Dialogue: ONLY {profile.short_visual_anchor} (on the left, "
+                f"Dialogue: ONLY {profile.short_visual_anchor} (reference image 1, on the left, "
                 f"{profile.display_name}) speaks clear {language_label} "
                 f'({profile.vocal_signature}): "{turn.text.strip()}". '
-                f"{listener_label} (on the right, {listener.display_name}) keeps their mouth "
-                f"closed and stays silent.{pronunciation_note} "
+                f"Silent listener: {listener_label} (reference image 2, on the right, "
+                f"{listener.display_name}) does NOT speak, keeps their mouth closed and stays "
+                f"silent the entire clip.{pronunciation_note} "
                 "SFX: subtle realistic room sound. "
                 "Ambient noise: soft natural room tone. "
                 "No background music, no subtitles, no text, no watermarks."
