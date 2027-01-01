@@ -18,10 +18,17 @@ def format_script_review_card(episode: dict[str, Any]) -> str:
     script_json = episode.get("script_json") or {}
     yt_title = script_json.get("youtube_title")
     yt_title_line = f"Título YT: {yt_title}\n" if yt_title else ""
+    part_number = episode.get("part_number") or script_json.get("part_number") or 1
+    part_prefix = "🎬 PARTE 2 — " if part_number == 2 else ""
+    direction = episode.get("continuation_direction")
+    direction_line = (
+        f"Premissa P2: {direction}\n" if part_number == 2 and direction else ""
+    )
     header = (
-        f"Episódio [{episode['locale']}] — {episode['episode_key']}\n"
+        f"{part_prefix}Episódio [{episode['locale']}] — {episode['episode_key']}\n"
         f"Manchete: {episode.get('headline_card') or '(sem manchete)'}\n"
         f"{yt_title_line}"
+        f"{direction_line}"
         f"Status: {episode['status']} | Custo: USD {episode.get('total_cost_usd', 0.0)}\n"
         "---"
     )

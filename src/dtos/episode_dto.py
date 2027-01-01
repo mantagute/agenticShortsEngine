@@ -23,10 +23,25 @@ class EpisodeDTO:
     @staticmethod
     def obj_to_simplified_dict(episode: Episode) -> dict[str, Any]:
         """Converte um episódio para o formato resumido usado em listagens."""
+        parent_ep = getattr(episode, "parent_episode", None)
+        children = getattr(episode, "child_episodes", None) or []
+        child_ep = children[0] if children else None
         return {
             "episode_key": episode.episode_key,
             "topic_key": episode.topic.topic_key,
             "locale": episode.locale,
+            "part_number": getattr(episode, "part_number", 1),
+            "parent_episode_key": (
+                parent_ep.episode_key if parent_ep is not None else None
+            ),
+            "child_episode_key": (
+                child_ep.episode_key if child_ep is not None else None
+            ),
+            "continuation_direction": getattr(
+                episode,
+                "continuation_direction",
+                None,
+            ),
             "status": episode.status.enumerator,
             "headline_card": episode.headline_card,
             "prompt_version": episode.prompt_version,

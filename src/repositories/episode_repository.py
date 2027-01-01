@@ -40,6 +40,9 @@ class EpisodeRepository:
         locale: str,
         actor: str,
         reason: str = "Episode created from qualified topic",
+        part_number: int = 1,
+        parent_episode_id: int | None = None,
+        continuation_direction: str | None = None,
     ) -> Episode:
         """Cria um episódio em `IDEA_FETCHED` já gravando o evento inicial.
 
@@ -51,6 +54,9 @@ class EpisodeRepository:
             episode_key=str(uuid4()),
             topic_id=topic_id,
             locale=locale,
+            part_number=part_number,
+            parent_episode_id=parent_episode_id,
+            continuation_direction=continuation_direction,
             status=initial_status,
         )
         initial_event = EpisodeStatusEvent(
@@ -70,11 +76,25 @@ class EpisodeRepository:
         statement = select(Episode).where(Episode.episode_key == episode_key)
         return self.session.execute(statement).scalar_one_or_none()
 
-    def get_by_topic_and_locale(self, topic_id: int, locale: str) -> Episode | None:
-        """Busca episódio pelo par único `(topic_id, locale)`."""
+    def get_by_topic_and_locale(
+        self,
+        topic_id: int,
+        locale: str,
+        part_number: int = 1,
+    ) -> Episode | None:
+        """Busca episódio pela tripla única `(topic_id, locale, part_number)`."""
         statement = select(Episode).where(
             Episode.topic_id == topic_id,
             Episode.locale == locale,
+            Episode.part_number == part_number,
+        )
+        return self.session.execute(statement).scalar_one_or_none()
+
+    def get_child_part2(self, parent_episode_id: int) -> Episode | None:
+        """Busca a continuação Parte 2 vinculada a um episódio Parte 1."""
+        statement = select(Episode).where(
+            Episode.parent_episode_id == parent_episode_id,
+            Episode.part_number == 2,
         )
         return self.session.execute(statement).scalar_one_or_none()
 

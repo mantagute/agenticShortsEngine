@@ -54,30 +54,38 @@ INSERT INTO episode_status (enumerator) VALUES
     ('FAILED');
 
 CREATE TABLE episode (
-    id                  BIGSERIAL PRIMARY KEY,
-    episode_key         CHAR(36)        NOT NULL UNIQUE,
-    topic_id            BIGINT          NOT NULL REFERENCES topic(id),
-    locale              VARCHAR(10)     NOT NULL,
-    status_id           INTEGER         NOT NULL REFERENCES episode_status(id),
-    headline_card       VARCHAR(160),
-    bgm_mood            VARCHAR(64),
-    script_json         JSONB,
-    prompt_version      VARCHAR(32),
-    persona_hash        CHAR(64),
-    llm_model_id        VARCHAR(128),
-    tts_provider        VARCHAR(64),
-    visual_renderer     VARCHAR(64),
-    render_path         TEXT,
-    youtube_video_id    VARCHAR(32),
-    attempts            INTEGER         NOT NULL DEFAULT 0,
-    max_attempts        INTEGER         NOT NULL DEFAULT 3,
-    lease_until         TIMESTAMPTZ,
-    last_error          TEXT,
-    total_cost_micros   BIGINT          NOT NULL DEFAULT 0,
-    created_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
-    updated_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    id                      BIGSERIAL PRIMARY KEY,
+    episode_key             CHAR(36)        NOT NULL UNIQUE,
+    topic_id                BIGINT          NOT NULL REFERENCES topic(id),
+    locale                  VARCHAR(10)     NOT NULL,
+    part_number             SMALLINT        NOT NULL DEFAULT 1,
+    parent_episode_id       BIGINT          REFERENCES episode(id),
+    continuation_direction  TEXT,
+    status_id               INTEGER         NOT NULL REFERENCES episode_status(id),
+    headline_card           VARCHAR(160),
+    bgm_mood                VARCHAR(64),
+    script_json             JSONB,
+    prompt_version          VARCHAR(32),
+    persona_hash            CHAR(64),
+    llm_model_id            VARCHAR(128),
+    tts_provider            VARCHAR(64),
+    visual_renderer         VARCHAR(64),
+    render_path             TEXT,
+    youtube_video_id        VARCHAR(32),
+    attempts                INTEGER         NOT NULL DEFAULT 0,
+    max_attempts            INTEGER         NOT NULL DEFAULT 3,
+    lease_until             TIMESTAMPTZ,
+    last_error              TEXT,
+    total_cost_micros       BIGINT          NOT NULL DEFAULT 0,
+    created_at              TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    updated_at              TIMESTAMPTZ     NOT NULL DEFAULT now(),
     CONSTRAINT episode_locale_valido CHECK (locale IN ('pt-BR', 'en-US')),
-    CONSTRAINT episode_topic_locale_unico UNIQUE (topic_id, locale),
+    CONSTRAINT episode_topic_locale_part_unico UNIQUE (topic_id, locale, part_number),
+    CONSTRAINT episode_part_number_valido CHECK (part_number IN (1, 2)),
+    CONSTRAINT episode_parent_coerente CHECK (
+        (part_number = 1 AND parent_episode_id IS NULL)
+        OR (part_number = 2 AND parent_episode_id IS NOT NULL)
+    ),
     CONSTRAINT episode_attempts_nao_negativo CHECK (attempts >= 0),
     CONSTRAINT episode_max_attempts_positivo CHECK (max_attempts > 0),
     CONSTRAINT episode_cost_nao_negativo CHECK (total_cost_micros >= 0)
@@ -85,6 +93,10 @@ CREATE TABLE episode (
 
 CREATE INDEX idx_episode_worker_queue
     ON episode (status_id, lease_until, created_at);
+
+CREATE INDEX idx_episode_parent_id
+    ON episode (parent_episode_id)
+    WHERE parent_episode_id IS NOT NULL;
 
 CREATE TABLE episode_status_event (
     id              BIGSERIAL PRIMARY KEY,

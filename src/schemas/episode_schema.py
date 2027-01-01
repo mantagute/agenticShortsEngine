@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.constants import ProductionTrack
 from src.schemas.script_schema import EmotionId, ReactionCutawaySchema, SfxId
@@ -66,3 +66,24 @@ class PatchEpisodeTurnSchema(BaseModel):
         if not self.model_dump(exclude_unset=True):
             raise ValueError("At least one turn attribute must be provided for PATCH.")
         return self
+
+class PostEpisodePart2Schema(BaseModel):
+    """Contrato de entrada do `POST /episode/{episode_key}/part2`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    continuation_direction: str | None = Field(
+        default=None,
+        min_length=4,
+        max_length=400,
+    )
+    location_mode: Literal["new_payoff", "same_location"] = "new_payoff"
+
+    @field_validator("continuation_direction", mode="before")
+    @classmethod
+    def normalize_blank_direction(cls, value: object) -> object:
+        """Converte string vazia ou só espaços em `None`."""
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value

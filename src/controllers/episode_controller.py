@@ -33,6 +33,7 @@ from src.repositories.turn_asset_repository import TurnAssetRepository
 from src.schemas.episode_schema import (
     PatchEpisodeSchema,
     PatchEpisodeTurnSchema,
+    PostEpisodePart2Schema,
     PostEpisodeReviewSchema,
     PostEpisodeSchema,
 )
@@ -134,6 +135,66 @@ class EpisodeController(BaseController):
             actor="api",
         )
         episode_response = EpisodeDTO.only_obj_key(episode)
+        self.session.commit()
+        return episode_response
+
+    def create_part2(
+        self,
+        parent_episode_key: str,
+        part2_payload: PostEpisodePart2Schema,
+    ) -> dict[str, str]:
+        """Cria um episódio Parte 2 em `IDEA_FETCHED` vinculado a uma Parte 1."""
+        parent = self._get_episode_or_raise(parent_episode_key)
+
+        if parent.part_number != 1:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Episode '{parent_episode_key}' is Part {parent.part_number}; "
+                    "only Part 1 episodes can spawn a Part 2 continuation."
+                ),
+                translation=(
+                    "Apenas episódios Parte 1 podem gerar uma continuação Parte 2."
+                ),
+            )
+
+        if parent.script_json is None:
+            raise InvalidEpisodeTransition(
+                description=(
+                    f"Parent episode '{parent_episode_key}' has no script_json yet."
+                ),
+                translation=(
+                    "O episódio Parte 1 ainda não possui roteiro gerado para continuar."
+                ),
+            )
+
+        existing_child = self.episode_repository.get_child_part2(parent.id)
+        existing_slot = self.episode_repository.get_by_topic_and_locale(
+            topic_id=parent.topic_id,
+            locale=parent.locale,
+            part_number=2,
+        )
+        if existing_child is not None or existing_slot is not None:
+            raise DuplicatedEpisodeLocale(
+                description=(
+                    f"A Part 2 continuation already exists for episode "
+                    f"'{parent_episode_key}'."
+                ),
+                translation=(
+                    f"Já existe uma Parte 2 cadastrada para o episódio "
+                    f"'{parent_episode_key}'."
+                ),
+            )
+
+        child = self.episode_repository.create(
+            topic_id=parent.topic_id,
+            locale=parent.locale,
+            actor="studio_part2",
+            reason=f"Part 2 spawned from episode {parent.episode_key}",
+            part_number=2,
+            parent_episode_id=parent.id,
+            continuation_direction=part2_payload.continuation_direction,
+        )
+        episode_response = EpisodeDTO.only_obj_key(child)
         self.session.commit()
         return episode_response
 

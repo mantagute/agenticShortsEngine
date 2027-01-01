@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -34,12 +35,26 @@ class Episode(Base):
     """
 
     __tablename__ = "episode"
-    __table_args__ = (UniqueConstraint("topic_id", "locale", name="episode_topic_locale_unico"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "topic_id",
+            "locale",
+            "part_number",
+            name="episode_topic_locale_part_unico",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     episode_key: Mapped[str] = mapped_column(CHAR(36), nullable=False, unique=True)
     topic_id: Mapped[int] = mapped_column(BigInteger, ForeignKey(Topic.id), nullable=False)
     locale: Mapped[str] = mapped_column(String(10), nullable=False)
+    part_number: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    parent_episode_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("episode.id"),
+        nullable=True,
+    )
+    continuation_direction: Mapped[str | None] = mapped_column(Text, nullable=True)
     status_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey(EpisodeStatus.id),
@@ -73,6 +88,20 @@ class Episode(Base):
     )
 
     topic: Mapped[Topic] = relationship("Topic", foreign_keys=[topic_id], lazy="selectin")
+    parent_episode: Mapped["Episode | None"] = relationship(
+        "Episode",
+        remote_side="Episode.id",
+        foreign_keys=[parent_episode_id],
+        join_depth=1,
+        lazy="selectin",
+    )
+    child_episodes: Mapped[list["Episode"]] = relationship(
+        "Episode",
+        foreign_keys="Episode.parent_episode_id",
+        join_depth=1,
+        lazy="selectin",
+        viewonly=True,
+    )
     status: Mapped[EpisodeStatus] = relationship(
         "EpisodeStatus",
         foreign_keys=[status_id],
