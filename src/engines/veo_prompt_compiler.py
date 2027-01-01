@@ -66,7 +66,8 @@ _NON_ENGLISH_ACTION_RE = re.compile(
 # Rejeita composições multi-painel (`split-screen`, `collage`, etc.) em `scene_setting`.
 _INVALID_SETTING_COMPOSITION_RE = re.compile(
     r"\b(?:split[\s-]?screen|side[\s-]?by[\s-]?side|collage|diptych|montage|"
-    r"grid\s+of|divided\s+(?:screen|frame|into\s+two))\b",
+    r"grid\s+of|divided\s+(?:screen|frame|into\s+two)|"
+    r"inside\s+(?:a\s+|the\s+|[\w']+s\s+)?(?:car|sedan|suv|truck|cab|taxi|vehicle))\b",
     re.IGNORECASE,
 )
 
@@ -90,7 +91,10 @@ _CONFLICTING_ACTION_TERMS_RE = re.compile(
     r"gaming\s+chair|chair|sofa|couch|bed|desk|table|counter|bowl|cereal|bottle|"
     r"water|glass|mug|cup|coffee|latte|matcha|beer|wine|cocktail|coaster|"
     r"smartphone|phone|laptop|tablet|screen|monitor|video\s+frame|portrait|mirror|"
-    r"sunglasses|helmet|backpack)\b",
+    r"sunglasses|helmet|backpack|"
+    r"extinguisher|dryer|toaster|tongs|pastry|pastries|bagel|cord|cable|plug|hose|"
+    r"clipboard|wallet|cash|coins|broom|mop|bucket|smoke|smoking|sparks|flame|"
+    r"dashboard|steering\s+wheel)\b",
     re.IGNORECASE,
 )
 
@@ -582,7 +586,11 @@ def compile_veo_shots(
                 " Opening beat launches mid-action to loop seamlessly from the ending."
             )
         elif idx == last_idx:
-            if script.cliffhanger_hook:
+            if script.part_number == 2:
+                loop_note = (
+                    " Final comedy beat holds a sharp deadpan reaction pause for the cut."
+                )
+            elif script.cliffhanger_hook:
                 loop_note = (
                     " Cliffhanger beat for Part 2: holds a sharp comedic pause for the cut."
                 )

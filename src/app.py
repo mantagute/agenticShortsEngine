@@ -102,6 +102,11 @@ def create_app() -> FastAPI:
         episode_resource.on_post_veo_shots,
         methods=["POST"],
     )
+    application.add_api_route(
+        "/episode/{episode_key}/part2",
+        episode_resource.on_post_part2,
+        methods=["POST"],
+    )
     veo_resource = VeoResource()
     application.add_api_route(
         "/veo/episode/{episode_key}/slots",

@@ -12,6 +12,7 @@ from src.database import request_context_var
 from src.schemas.episode_schema import (
     PatchEpisodeSchema,
     PatchEpisodeTurnSchema,
+    PostEpisodePart2Schema,
     PostEpisodeReviewSchema,
     PostEpisodeSchema,
 )
@@ -107,4 +108,24 @@ class EpisodeResource:
         return JSONResponse(
             content=episode_response,
             status_code=status.HTTP_200_OK,
+        )
+
+    def on_post_part2(
+        self,
+        episode_key: str,
+        payload: PostEpisodePart2Schema,
+    ) -> JSONResponse:
+        """Processa `POST /episode/{episode_key}/part2` criando e roteirizando Parte 2."""
+        episode_controller = EpisodeController()
+        created = episode_controller.create_part2(episode_key, payload)
+        context = request_context_var.get()
+        llm_chain = build_llm_provider_chain(context)
+        writers_room = WritersRoomController(llm_chain=llm_chain)
+        episode_response = writers_room.generate_for_episode(
+            created["episode_key"],
+            location_mode=payload.location_mode,
+        )
+        return JSONResponse(
+            content=episode_response,
+            status_code=status.HTTP_201_CREATED,
         )
